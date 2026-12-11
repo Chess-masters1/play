@@ -1,0 +1,2938 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grandmaster Arena — AI Coaches Bob & Bob1</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <style>
+    body {
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: #090d16;
+      color: #f1f5f9;
+      user-select: none;
+    }
+
+    .font-mono-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    /* Board Themes */
+    .theme-emerald .sq-light { background-color: #ebecd0; }
+    .theme-emerald .sq-dark  { background-color: #739552; }
+    .theme-walnut  .sq-light { background-color: #f0d9b5; }
+    .theme-walnut  .sq-dark  { background-color: #b58863; }
+    .theme-slate   .sq-light { background-color: #dee3e6; }
+    .theme-slate   .sq-dark  { background-color: #6b7b8c; }
+
+    /* Move & Check Highlights */
+    .sq-selected {
+      box-shadow: inset 0 0 0 4px rgba(250, 204, 21, 0.9) !important;
+      background-color: rgba(250, 204, 21, 0.42) !important;
+    }
+    .sq-last-move {
+      background-color: rgba(245, 246, 130, 0.48) !important;
+    }
+    .sq-check {
+      background: radial-gradient(circle, rgba(239,68,68,0.95) 0%, rgba(185,28,28,0.85) 65%, rgba(127,29,29,0.2) 100%) !important;
+    }
+    .sq-hint {
+      box-shadow: inset 0 0 0 4px rgba(16, 185, 129, 0.95) !important;
+    }
+
+    /* Piece Styling */
+    .chess-piece {
+      width: 84%;
+      height: 84%;
+      transition: transform 0.12s ease;
+      cursor: grab;
+      filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.42));
+      z-index: 10;
+    }
+    .chess-piece:active {
+      cursor: grabbing;
+      transform: scale(1.08);
+    }
+
+    /* Legal Move Indicators */
+    .legal-dot {
+      width: 30%;
+      height: 30%;
+      border-radius: 9999px;
+      background-color: rgba(15, 23, 42, 0.28);
+      pointer-events: none;
+      z-index: 12;
+    }
+    .legal-capture-ring {
+      width: 84%;
+      height: 84%;
+      border-radius: 9999px;
+      border: 5px solid rgba(15, 23, 42, 0.3);
+      pointer-events: none;
+      z-index: 12;
+    }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb { background: rgba(71, 85, 105, 0.7); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.9); }
+
+    @keyframes popIn {
+      0% { opacity: 0; transform: translateY(6px) scale(0.98); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-pop {
+      animation: popIn 0.18s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-slate-950 text-slate-100">
+
+  <!-- TOP NAVIGATION & ELO HEADER -->
+  <header class="border-b border-slate-800/90 bg-slate-900/90 backdrop-blur-md sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+      <!-- Brand -->
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-950/50 border border-emerald-400/30">
+          <span class="text-xl leading-none">♞</span>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-extrabold text-sm sm:text-base tracking-tight text-white">Grandmaster Arena</h1>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Bob & Bob1</span>
+          </div>
+          <p class="text-[11px] text-slate-400 hidden md:block">Multiplayer Chess, ELO Rating & Dual AI Coaches</p>
+        </div>
+      </div>
+
+      <!-- Active Game Mode & Room Status Pill -->
+      <div class="flex items-center gap-2">
+        <div id="modeStatusPill" class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800/90 border border-slate-700/80 text-xs font-semibold">
+          <span id="modeStatusDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          <span id="modeStatusText" class="text-slate-200">Vs AI</span>
+          <span id="roomCodeHeaderBadge" class="hidden font-mono-code text-[11px] px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 cursor-pointer" title="Click to copy Join Code"></span>
+        </div>
+      </div>
+
+      <!-- Player ELO Pill & Sparkline -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <div class="flex items-center gap-2.5 bg-slate-800/90 border border-slate-700/80 rounded-xl px-3 py-1.5">
+          <div>
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Your ELO</div>
+            <div class="flex items-center gap-1.5">
+              <span id="headerEloValue" class="font-mono-code font-bold text-sm sm:text-base text-white">1200</span>
+              <span id="headerEloDelta" class="font-mono-code text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-700/80 text-slate-300">+0</span>
+            </div>
+          </div>
+          <canvas id="eloMiniChart" width="76" height="28" class="hidden sm:block rounded"></canvas>
+        </div>
+
+        <button id="openNewGameModalBtn" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-semibold text-xs sm:text-sm shadow-lg shadow-emerald-950/50 transition flex items-center gap-1.5 cursor-pointer">
+          <span>＋</span>
+          <span>Play / Rooms</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MAIN ARENA WORKSPACE -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+    <!-- LEFT COLUMN: CHESSBOARD + EVAL BAR + PLAYER BANNERS -->
+    <section class="lg:col-span-7 flex flex-col gap-2.5">
+
+      <!-- Top Player Strip (Opponent / Black / Guest) -->
+      <div class="flex items-center justify-between bg-slate-900/90 border border-slate-800 rounded-xl px-3.5 py-2">
+        <div class="flex items-center gap-2.5">
+          <div id="topAvatar" class="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-xs text-slate-200">
+            AI
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span id="topName" class="font-semibold text-sm text-slate-100">Club Bot (Black)</span>
+              <span id="topEloBadge" class="font-mono-code text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700">1200</span>
+            </div>
+            <div id="topCaptured" class="flex items-center gap-1 h-4 mt-0.5 text-xs text-slate-400"></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <div id="topMaterialAdv" class="font-mono-code text-xs font-bold text-emerald-400"></div>
+          <div id="topClock" class="hidden font-mono-code text-xs sm:text-sm font-bold px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200">10:00</div>
+        </div>
+      </div>
+
+      <!-- Board + Vertical Evaluation Bar -->
+      <div class="flex items-stretch gap-2.5 w-full">
+        <!-- Vertical Evaluation Bar -->
+        <div class="w-6 sm:w-7 rounded-xl bg-slate-900 border border-slate-800 overflow-hidden flex flex-col justify-between relative shrink-0 shadow-inner" title="Coach Bob1 Real-Time Position Evaluation">
+          <div id="evalBlackFill" class="bg-slate-800 transition-all duration-300 w-full" style="height: 50%;"></div>
+          <div id="evalWhiteFill" class="bg-slate-100 transition-all duration-300 w-full" style="height: 50%;"></div>
+          <span id="evalScoreText" class="font-mono-code text-[10px] font-bold px-0.5 py-0.5 rounded bg-slate-950/90 text-white absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 shadow">
+            0.0
+          </span>
+        </div>
+
+        <!-- Responsive Square Chessboard -->
+        <div id="boardContainer" class="relative flex-1 aspect-square rounded-xl overflow-hidden shadow-2xl border-2 border-slate-800 theme-emerald">
+          <div id="chessboard" class="w-full h-full grid grid-cols-8 grid-rows-8"></div>
+
+          <!-- SVG Overlay for Coach Bob Visual Hint Arrows -->
+          <svg id="boardArrowOverlay" class="absolute inset-0 w-full h-full pointer-events-none z-20" viewBox="0 0 800 800"></svg>
+
+          <!-- Pawn Promotion Overlay Modal -->
+          <div id="promotionModal" class="hidden absolute inset-0 bg-slate-950/80 backdrop-blur-xs z-30 items-center justify-center">
+            <div class="bg-slate-900 border border-slate-700 rounded-2xl p-4 shadow-2xl text-center animate-pop">
+              <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">Promote Pawn To</div>
+              <div id="promotionChoices" class="flex items-center gap-3"></div>
+            </div>
+          </div>
+
+          <!-- Game Over Summary Overlay -->
+          <div id="gameOverOverlay" class="hidden absolute inset-0 bg-slate-950/80 backdrop-blur-xs z-30 items-center justify-center p-4">
+            <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 max-w-sm w-full text-center shadow-2xl animate-pop">
+              <div id="gameOverIcon" class="text-4xl mb-2">🏆</div>
+              <h2 id="gameOverTitle" class="text-xl font-extrabold text-white">Victory!</h2>
+              <p id="gameOverReason" class="text-xs text-slate-400 mt-1">by Checkmate</p>
+
+              <div class="mt-4 bg-slate-800/80 border border-slate-700/80 rounded-xl p-3 flex items-center justify-around">
+                <div>
+                  <div class="text-[10px] uppercase text-slate-400 font-semibold">Rating</div>
+                  <div id="modalNewElo" class="font-mono-code text-lg font-bold text-white">1216</div>
+                </div>
+                <div class="h-8 w-px bg-slate-700"></div>
+                <div>
+                  <div class="text-[10px] uppercase text-slate-400 font-semibold">ELO Change</div>
+                  <div id="modalEloChange" class="font-mono-code text-sm font-bold px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-400">+16</div>
+                </div>
+              </div>
+
+              <div class="mt-5 flex items-center gap-2">
+                <button id="reviewBoardBtn" class="flex-1 py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 transition cursor-pointer">
+                  Review Board
+                </button>
+                <button id="rematchBtn" class="hidden flex-1 py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-bold text-white shadow-lg transition cursor-pointer">
+                  Rematch
+                </button>
+                <button id="playAgainBtn" class="flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg transition cursor-pointer">
+                  New Match
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Player Strip (You / White / Host) -->
+      <div class="flex items-center justify-between bg-slate-900/90 border border-slate-800 rounded-xl px-3.5 py-2">
+        <div class="flex items-center gap-2.5">
+          <div id="bottomAvatar" class="w-9 h-9 rounded-lg bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center font-bold text-xs text-emerald-400">
+            YOU
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span id="bottomName" class="font-semibold text-sm text-slate-100">You (White)</span>
+              <span id="bottomEloBadge" class="font-mono-code text-xs px-1.5 py-0.5 rounded bg-slate-800 text-amber-400 border border-slate-700">1200</span>
+            </div>
+            <div id="bottomCaptured" class="flex items-center gap-1 h-4 mt-0.5 text-xs text-slate-400"></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="bottomMaterialAdv" class="font-mono-code text-xs font-bold text-emerald-400"></span>
+          <div id="bottomClock" class="hidden font-mono-code text-xs sm:text-sm font-bold px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-200">10:00</div>
+          <span id="openingNameBadge" class="hidden sm:inline-block text-[11px] font-medium px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 border border-slate-700/80 max-w-[175px] truncate">
+            Starting Position
+          </span>
+        </div>
+      </div>
+
+      <!-- Quick Action Controls Below Board -->
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 rounded-xl p-2">
+        <div class="flex items-center gap-1.5">
+          <button id="flipBoardBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer" title="Flip Board Orientation">
+            ⇅ Flip
+          </button>
+          <button id="takebackBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer" title="Undo Last Move">
+            ↩ Undo
+          </button>
+          <button id="offerDrawBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition cursor-pointer">
+            ½ Draw
+          </button>
+          <button id="resignBtn" class="px-2.5 py-1.5 rounded-xl bg-rose-950/70 hover:bg-rose-900/80 border border-rose-800/70 text-rose-300 text-xs font-medium transition cursor-pointer">
+            🏳 Resign
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button id="toggleCoachActiveBtn" class="px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer" title="Toggle AI Coaches On/Off">
+            👁️ On
+          </button>
+          <button id="askBobHintBtn" class="px-2.5 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold transition flex items-center gap-1 cursor-pointer" title="Ask Bob for a friendly hint & board arrow">
+            <span>💡 Ask Bob</span>
+          </button>
+          <button id="askBob1LineBtn" class="px-2.5 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 text-xs font-semibold transition flex items-center gap-1 cursor-pointer" title="Ask Bob1 for top engine variations">
+            <span>⚡ Bob1 Line</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: DUAL AI COACHES (BOB & BOB1) + MOVE HISTORY + ELO STATS -->
+    <aside class="lg:col-span-5 flex flex-col gap-4">
+
+      <!-- DUAL AI COACHES & ROOM CHAT PANEL -->
+      <div class="bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-xl flex flex-col">
+        <!-- Coaches Header & Filter Tabs -->
+        <div class="px-4 py-3 border-b border-slate-800 bg-slate-900 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-sm font-bold text-white">AI Coaches</span>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">Live Analysis</span>
+          </div>
+
+          <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+            <button data-coach-filter="both" class="coach-filter-btn px-2.5 py-1 rounded-lg font-semibold bg-slate-800 text-white transition cursor-pointer">Both</button>
+            <button data-coach-filter="bob" class="coach-filter-btn px-2.5 py-1 rounded-lg font-semibold text-emerald-400 hover:bg-slate-800/60 transition cursor-pointer">Bob</button>
+            <button data-coach-filter="bob1" class="coach-filter-btn px-2.5 py-1 rounded-lg font-semibold text-cyan-400 hover:bg-slate-800/60 transition cursor-pointer">Bob1</button>
+          </div>
+        </div>
+
+        <!-- Coach Persona Badges -->
+        <div class="grid grid-cols-2 divide-x divide-slate-800 border-b border-slate-800 bg-slate-950/50 text-xs">
+          <div class="p-2.5 flex items-center gap-2">
+            <div class="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-base shrink-0">🧑‍🏫</div>
+            <div class="min-w-0">
+              <div class="font-bold text-emerald-400 truncate">Coach Bob</div>
+              <div class="text-[11px] text-slate-400 truncate">Strategic Mentor & Hints</div>
+            </div>
+          </div>
+          <div class="p-2.5 flex items-center gap-2">
+            <div class="w-8 h-8 rounded-xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-base shrink-0">🤖</div>
+            <div class="min-w-0">
+              <div class="font-bold text-cyan-400 truncate">Coach Bob1</div>
+              <div class="text-[11px] text-slate-400 truncate">Tactical Engine & Grading</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Coaching & Room Commentary Feed -->
+        <div id="coachFeed" class="p-3.5 h-[230px] sm:h-[250px] overflow-y-auto flex flex-col gap-2.5 bg-slate-950/30"></div>
+
+        <!-- Online Room Live Chat Input -->
+        <form id="roomChatForm" class="hidden px-3 py-2 bg-slate-950/80 border-t border-slate-800 flex items-center gap-2">
+          <input id="roomChatInput" type="text" maxlength="160" placeholder="Send message to opponent in room..." class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <button type="submit" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition cursor-pointer">Send</button>
+        </form>
+
+        <!-- Quick Analysis Footer Bar -->
+        <div class="px-3.5 py-2 bg-slate-900 border-t border-slate-800 flex items-center justify-between gap-2">
+          <span id="lastMoveBadgeSummary" class="text-xs text-slate-400 truncate">Make a move to start coaching...</span>
+          <button id="cycleThemeBtn" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 shrink-0 transition cursor-pointer">
+            🎨 Board Theme
+          </button>
+        </div>
+      </div>
+
+      <!-- MOVE NOTATION & HISTORY NAVIGATOR -->
+      <div class="bg-slate-900/95 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+        <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Move History</span>
+          <div class="flex items-center gap-1">
+            <button id="navFirstBtn" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono-code text-slate-300 cursor-pointer" title="First Move">|&lt;</button>
+            <button id="navPrevBtn" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono-code text-slate-300 cursor-pointer" title="Previous Move">&lt;</button>
+            <button id="navNextBtn" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono-code text-slate-300 cursor-pointer" title="Next Move">&gt;</button>
+            <button id="navLastBtn" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-mono-code text-slate-300 cursor-pointer" title="Latest Position">&gt;|</button>
+          </div>
+        </div>
+        <div id="moveHistoryList" class="p-3 h-[135px] overflow-y-auto font-mono-code text-xs space-y-1 bg-slate-950/30">
+          <div class="text-slate-500 italic text-center py-6">No moves played yet.</div>
+        </div>
+      </div>
+
+      <!-- PLAYER ELO CAREER CARD -->
+      <div class="bg-slate-900/95 border border-slate-800 rounded-2xl p-4 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">ELO Rating & Record</h3>
+            <p class="text-[11px] text-slate-400">Saved locally across sessions</p>
+          </div>
+          <button id="resetEloStatsBtn" class="text-[11px] text-slate-400 hover:text-rose-400 underline transition cursor-pointer">
+            Reset ELO
+          </button>
+        </div>
+
+        <div class="grid grid-cols-4 gap-2 text-center">
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400 uppercase">Rating</div>
+            <div id="statElo" class="font-mono-code font-bold text-sm text-amber-400 mt-0.5">1200</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400 uppercase">Wins</div>
+            <div id="statWins" class="font-mono-code font-bold text-sm text-emerald-400 mt-0.5">0</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400 uppercase">Losses</div>
+            <div id="statLosses" class="font-mono-code font-bold text-sm text-rose-400 mt-0.5">0</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+            <div class="text-[10px] text-slate-400 uppercase">Draws</div>
+            <div id="statDraws" class="font-mono-code font-bold text-sm text-slate-300 mt-0.5">0</div>
+          </div>
+        </div>
+      </div>
+
+    </aside>
+  </main>
+
+  <!-- GAME MODE & MULTIPLAYER ROOM MODAL -->
+  <div id="newGameModal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-40 items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl animate-pop my-auto">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-bold text-white">Game Mode & Multiplayer Rooms</h2>
+        <button id="closeNewGameModalBtn" class="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer">✕</button>
+      </div>
+
+      <!-- Mode Selector Tabs -->
+      <div class="grid grid-cols-3 gap-1.5 bg-slate-950 p-1.5 rounded-xl border border-slate-800 mb-4">
+        <button data-game-mode="ai" class="mode-tab-btn py-2 px-2 rounded-lg text-xs font-bold bg-emerald-600 text-white transition cursor-pointer">
+          🤖 Vs AI
+        </button>
+        <button data-game-mode="local" class="mode-tab-btn py-2 px-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer">
+          👥 Pass & Play
+        </button>
+        <button data-game-mode="online" class="mode-tab-btn py-2 px-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer">
+          🌐 Online Room
+        </button>
+      </div>
+
+      <!-- PANEL 1: VS AI SETTINGS -->
+      <div id="modePanelAi">
+        <div class="mb-4">
+          <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Play As</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button data-side="w" class="side-select-btn py-2.5 rounded-xl border border-emerald-500 bg-emerald-500/20 text-white font-semibold text-xs flex flex-col items-center gap-1 cursor-pointer">
+              <span class="text-lg">♔</span>
+              <span>White</span>
+            </button>
+            <button data-side="random" class="side-select-btn py-2.5 rounded-xl border border-slate-700 bg-slate-800 text-slate-300 font-semibold text-xs flex flex-col items-center gap-1 cursor-pointer">
+              <span class="text-lg">🎲</span>
+              <span>Random</span>
+            </button>
+            <button data-side="b" class="side-select-btn py-2.5 rounded-xl border border-slate-700 bg-slate-800 text-slate-300 font-semibold text-xs flex flex-col items-center gap-1 cursor-pointer">
+              <span class="text-lg">♚</span>
+              <span>Black</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="text-xs font-semibold uppercase tracking-wider text-slate-400">Opponent Strength (ELO)</label>
+            <span id="selectedBotLabel" class="font-mono-code text-xs font-bold text-amber-400">1200 — Club Player</span>
+          </div>
+          <input id="botEloSlider" type="range" min="600" max="2200" step="100" value="1200" class="w-full accent-emerald-500 cursor-pointer" />
+          <div class="flex justify-between text-[10px] font-mono-code text-slate-500 mt-1">
+            <span>600 Beginner</span>
+            <span>1200 Club</span>
+            <span>1700 Expert</span>
+            <span>2200 Master</span>
+          </div>
+          <button id="matchMyEloBtn" class="mt-2 text-xs text-emerald-400 hover:text-emerald-300 font-medium underline cursor-pointer">
+            Match my current ELO (<span id="modalMyEloSpan">1200</span>)
+          </button>
+        </div>
+
+        <div class="mb-5 flex items-center justify-between bg-slate-800/70 border border-slate-700/80 rounded-xl p-3">
+          <div>
+            <div class="text-xs font-semibold text-white">Rated Match</div>
+            <div class="text-[11px] text-slate-400">Updates your ELO rating upon completion</div>
+          </div>
+          <input id="ratedMatchCheckbox" type="checkbox" checked class="w-4 h-4 accent-emerald-500 cursor-pointer" />
+        </div>
+
+        <button id="confirmStartGameBtn" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-950/60 transition cursor-pointer">
+          Start Vs AI Match
+        </button>
+      </div>
+
+      <!-- PANEL 2: PASS & PLAY (ONE COMPUTER) -->
+      <div id="modePanelLocal" class="hidden">
+        <div class="grid grid-cols-2 gap-3 mb-4">
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Player 1 (White)</label>
+            <input id="localP1NameInput" type="text" value="Player 1" maxlength="20" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Player 2 (Black)</label>
+            <input id="localP2NameInput" type="text" value="Player 2" maxlength="20" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500" />
+          </div>
+        </div>
+
+        <div class="mb-3 flex items-center justify-between bg-slate-800/70 border border-slate-700/80 rounded-xl p-3">
+          <div>
+            <div class="text-xs font-semibold text-white">Auto-Flip Board After Each Move</div>
+            <div class="text-[11px] text-slate-400">Rotates board 180° for face-to-face play on one screen</div>
+          </div>
+          <input id="localAutoFlipCheckbox" type="checkbox" checked class="w-4 h-4 accent-emerald-500 cursor-pointer" />
+        </div>
+
+        <div class="mb-5 flex items-center justify-between bg-slate-800/70 border border-slate-700/80 rounded-xl p-3">
+          <div>
+            <div class="text-xs font-semibold text-white">Track Individual Local ELOs</div>
+            <div class="text-[11px] text-slate-400">Updates separate ratings for White & Black players</div>
+          </div>
+          <input id="localTrackEloCheckbox" type="checkbox" checked class="w-4 h-4 accent-emerald-500 cursor-pointer" />
+        </div>
+
+        <button id="startLocalGameBtn" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-lg shadow-emerald-950/60 transition cursor-pointer">
+          Start Pass & Play Match
+        </button>
+      </div>
+
+      <!-- PANEL 3: ONLINE ROOM (JOIN CODE + WEBSOCKET / PEERJS) -->
+      <div id="modePanelOnline" class="hidden">
+        <div class="grid grid-cols-2 gap-3 mb-3">
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Your Display Name</label>
+            <input id="onlinePlayerNameInput" type="text" value="Grandmaster" maxlength="18" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Time Control</label>
+            <select id="onlineTimeControlSelect" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+              <option value="0">Untimed</option>
+              <option value="180">3 Min Blitz</option>
+              <option value="300">5 Min Blitz</option>
+              <option value="600" selected>10 Min Rapid</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="mb-3 flex items-center justify-between bg-slate-800/70 border border-slate-700/80 rounded-xl p-2.5">
+          <div>
+            <div class="text-xs font-semibold text-white">Allow AI Coaches (Bob & Bob1)</div>
+            <div class="text-[11px] text-slate-400">Disable for strict competitive play</div>
+          </div>
+          <input id="onlineAllowCoachesCheckbox" type="checkbox" checked class="w-4 h-4 accent-indigo-500 cursor-pointer" />
+        </div>
+
+        <!-- Host Create Room -->
+        <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3.5 mb-3">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-indigo-300">1. Create a Room (Host = White)</span>
+            <span id="wsLobbyStatusBadge" class="font-mono-code text-[10px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 border border-slate-700">Ready</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="createRoomBtn" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs transition cursor-pointer shrink-0">
+              Create Room
+            </button>
+            <div id="createdRoomCodeBox" class="hidden flex-1 flex items-center justify-between bg-slate-950 border border-indigo-500/40 rounded-xl px-3 py-1.5">
+              <span id="generatedJoinCodeText" class="font-mono-code font-extrabold text-sm tracking-widest text-amber-400">CHESS-000</span>
+              <button id="copyJoinCodeBtn" class="text-[11px] font-semibold text-indigo-300 hover:text-white px-2 py-0.5 rounded bg-indigo-500/20 cursor-pointer">Copy</button>
+            </div>
+          </div>
+          <p id="hostWaitingText" class="hidden text-[11px] text-emerald-400 mt-2">
+            Waiting for opponent to enter Join Code (works across computers via WebSocket/PeerJS or two browser tabs)...
+          </p>
+        </div>
+
+        <!-- Guest Join Room -->
+        <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3.5 mb-3">
+          <div class="text-xs font-bold text-emerald-300 mb-2">2. Join a Friend's Room (Guest = Black)</div>
+          <div class="flex items-center gap-2">
+            <input id="joinCodeInput" type="text" placeholder="Enter code (e.g. CHESS-492)" maxlength="12" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 font-mono-code text-xs uppercase text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+            <button id="joinRoomBtn" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition cursor-pointer shrink-0">
+              Join Room
+            </button>
+          </div>
+        </div>
+
+        <!-- Optional Custom WebSocket Relay Server -->
+        <details class="text-xs text-slate-400">
+          <summary class="cursor-pointer hover:text-slate-200 font-medium select-none">Advanced: Custom WebSocket Server (ws:// or wss://)</summary>
+          <div class="mt-2 bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+            <label class="block text-[10px] uppercase text-slate-500 mb-1">Optional Custom WS Endpoint</label>
+            <input id="customWsUrlInput" type="text" placeholder="Leave blank for built-in WebSocket/PeerJS + Tab Bridge" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono-code text-[11px] text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500" />
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- NON-BLOCKING TOAST MESSAGE -->
+  <div id="toastBanner" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-800 border border-slate-600 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-2xl animate-pop"></div>
+
+  <script>
+    /**
+     * ============================================================================
+     * 1. CRISP VECTOR CHESS PIECE SVGs
+     * ============================================================================
+     */
+    const PIECE_SVGS = {
+      wP: '<svg viewBox="0 0 45 45"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#fff" stroke="#1e293b" stroke-width="2" stroke-linecap="round"/></svg>',
+      wR: '<svg viewBox="0 0 45 45"><g fill="#fff" stroke="#1e293b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5"/><path d="M34 14l-3 3H14l-3-3"/><path d="M31 17v12.5H14V17"/><path d="M31 29.5l1.5 2.5h-20l1.5-2.5"/><path d="M11 14h23" fill="none"/></g></svg>',
+      wN: '<svg viewBox="0 0 45 45"><g fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="#fff"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" fill="#fff"/><circle cx="14.5" cy="15.5" r="1" fill="#1e293b"/><circle cx="9.5" cy="25.5" r="1" fill="#1e293b"/></g></svg>',
+      wB: '<svg viewBox="0 0 45 45"><g fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g fill="#fff"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5"/></g></svg>',
+      wQ: '<svg viewBox="0 0 45 45"><g fill="#fff" stroke="#1e293b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2"/><circle cx="14" cy="9" r="2"/><circle cx="22.5" cy="8" r="2"/><circle cx="31" cy="9" r="2"/><circle cx="39" cy="12" r="2"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2-12-7 11V11l-5.5 13.5-3-15-3 15-5.5-14V25L7 14l2 12z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none"/></g></svg>',
+      wK: '<svg viewBox="0 0 45 45"><g fill="none" stroke="#1e293b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#fff"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#fff"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0"/></g></svg>',
+
+      bP: '<svg viewBox="0 0 45 45"><path d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z" fill="#1e293b" stroke="#0f172a" stroke-width="2" stroke-linecap="round"/></svg>',
+      bR: '<svg viewBox="0 0 45 45"><g fill="#1e293b" stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 39h27v-3H9v3zM12.5 32l1.5-2.5h17l1.5 2.5h-20zM12 36v-4h21v4H12z"/><path d="M14 29.5v-13h17v13H14z"/><path d="M14 16.5L11 14h23l-3 2.5H14zM11 14V9h4v2h5V9h5v2h5V9h4v5H11z"/><path d="M12 35.5h21M13 31.5h19M14 29.5h17M14 16.5h17M11 14h23" fill="none" stroke="#94a3b8" stroke-width="1.2"/></g></svg>',
+      bN: '<svg viewBox="0 0 45 45"><g fill="none" stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" fill="#1e293b"/><path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" fill="#1e293b"/><circle cx="14.5" cy="15.5" r="1.2" fill="#e2e8f0" stroke="none"/><circle cx="9.5" cy="25.5" r="1.2" fill="#e2e8f0" stroke="none"/></g></svg>',
+      bB: '<svg viewBox="0 0 45 45"><g fill="none" stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g fill="#1e293b"><path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.354.49-2.323.47-3-.5 1.354-1.94 3-2 3-2z"/><path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z"/><circle cx="22.5" cy="8" r="2.5"/></g><path d="M17.5 26h10M15 30h15m-7.5-14.5v5M20 18h5" stroke="#94a3b8" stroke-width="1.5"/></g></svg>',
+      bQ: '<svg viewBox="0 0 45 45"><g fill="#1e293b" stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2"/><circle cx="14" cy="9" r="2"/><circle cx="22.5" cy="8" r="2"/><circle cx="31" cy="9" r="2"/><circle cx="39" cy="12" r="2"/><path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z"/><path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z"/><path d="M11 30c3.5-1 18.5-1 22 0M11.5 33.5c6-1 15-1 21 0" fill="none" stroke="#94a3b8" stroke-width="1.4"/></g></svg>',
+      bK: '<svg viewBox="0 0 45 45"><g fill="none" stroke="#0f172a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" fill="#1e293b"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" fill="#1e293b"/><path d="M11.5 30c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0m-21 3.5c5.5-3 15.5-3 21 0" stroke="#94a3b8" stroke-width="1.4"/></g></svg>'
+    };
+
+    const PIECE_VALUES = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000 };
+
+    /**
+     * ============================================================================
+     * 2. SYNTHESIZED WEB AUDIO SOUND EFFECTS
+     * ============================================================================
+     */
+    const SoundFX = (() => {
+      let ctx = null;
+      function getCtx() {
+        if (!ctx && (window.AudioContext || window.webkitAudioContext)) {
+          ctx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        return ctx;
+      }
+      function beep(freq, duration, type = 'sine', gainVal = 0.08) {
+        try {
+          const ac = getCtx();
+          if (!ac) return;
+          if (ac.state === 'suspended') ac.resume();
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, ac.currentTime);
+          gain.gain.setValueAtTime(gainVal, ac.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(ac.destination);
+          osc.start();
+          osc.stop(ac.currentTime + duration);
+        } catch (e) {}
+      }
+      return {
+        move: () => beep(260, 0.07, 'triangle', 0.1),
+        capture: () => { beep(180, 0.09, 'sawtooth', 0.1); setTimeout(() => beep(120, 0.09, 'triangle', 0.09), 35); },
+        check: () => { beep(520, 0.12, 'square', 0.08); setTimeout(() => beep(660, 0.14, 'square', 0.08), 80); },
+        castle: () => { beep(300, 0.07, 'sine', 0.09); setTimeout(() => beep(400, 0.09, 'sine', 0.09), 65); },
+        win: () => [440, 554, 659, 880].forEach((f, i) => setTimeout(() => beep(f, 0.18, 'triangle', 0.1), i * 95)),
+        lose: () => [330, 294, 247, 196].forEach((f, i) => setTimeout(() => beep(f, 0.2, 'sawtooth', 0.07), i * 110))
+      };
+    })();
+
+    /**
+     * ============================================================================
+     * 3. COMPLETE CHESS RULES ENGINE
+     * ============================================================================
+     */
+    class ChessEngine {
+      constructor() {
+        this.reset();
+      }
+
+      reset() {
+        this.board = [
+          ['bR','bN','bB','bQ','bK','bB','bN','bR'],
+          ['bP','bP','bP','bP','bP','bP','bP','bP'],
+          [null,null,null,null,null,null,null,null],
+          [null,null,null,null,null,null,null,null],
+          [null,null,null,null,null,null,null,null],
+          [null,null,null,null,null,null,null,null],
+          ['wP','wP','wP','wP','wP','wP','wP','wP'],
+          ['wR','wN','wB','wQ','wK','wB','wN','wR']
+        ];
+        this.turn = 'w';
+        this.castling = { wK: true, wQ: true, bK: true, bQ: true };
+        this.enPassant = null;
+        this.halfmoveClock = 0;
+        this.fullmoveNumber = 1;
+        this.positionCounts = {};
+        this.recordPosition();
+      }
+
+      cloneState() {
+        return {
+          board: this.board.map(row => [...row]),
+          turn: this.turn,
+          castling: { ...this.castling },
+          enPassant: this.enPassant ? { ...this.enPassant } : null,
+          halfmoveClock: this.halfmoveClock,
+          fullmoveNumber: this.fullmoveNumber,
+          positionCounts: { ...this.positionCounts }
+        };
+      }
+
+      restoreState(state) {
+        this.board = state.board.map(row => [...row]);
+        this.turn = state.turn;
+        this.castling = { ...state.castling };
+        this.enPassant = state.enPassant ? { ...state.enPassant } : null;
+        this.halfmoveClock = state.halfmoveClock;
+        this.fullmoveNumber = state.fullmoveNumber;
+        this.positionCounts = { ...state.positionCounts };
+      }
+
+      inBounds(r, c) {
+        return r >= 0 && r < 8 && c >= 0 && c < 8;
+      }
+
+      squareToCoord(r, c) {
+        return String.fromCharCode(97 + c) + (8 - r);
+      }
+
+      getPositionKey() {
+        const rows = this.board.map(r => r.map(p => p || '.').join('')).join('/');
+        const cStr = (this.castling.wK ? 'K' : '') + (this.castling.wQ ? 'Q' : '') +
+                     (this.castling.bK ? 'k' : '') + (this.castling.bQ ? 'q' : '');
+        const ep = this.enPassant ? `${this.enPassant.r},${this.enPassant.c}` : '-';
+        return `${rows}|${this.turn}|${cStr}|${ep}`;
+      }
+
+      recordPosition() {
+        const key = this.getPositionKey();
+        this.positionCounts[key] = (this.positionCounts[key] || 0) + 1;
+      }
+
+      findKing(color) {
+        const target = color + 'K';
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            if (this.board[r][c] === target) return { r, c };
+          }
+        }
+        return null;
+      }
+
+      isSquareAttacked(r, c, byColor) {
+        const pawnDir = byColor === 'w' ? 1 : -1;
+        for (const dc of [-1, 1]) {
+          const pr = r + pawnDir, pc = c + dc;
+          if (this.inBounds(pr, pc) && this.board[pr][pc] === byColor + 'P') return true;
+        }
+
+        const knightOffsets = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+        for (const [dr, dc] of knightOffsets) {
+          const nr = r + dr, nc = c + dc;
+          if (this.inBounds(nr, nc) && this.board[nr][nc] === byColor + 'N') return true;
+        }
+
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (dr === 0 && dc === 0) continue;
+            const kr = r + dr, kc = c + dc;
+            if (this.inBounds(kr, kc) && this.board[kr][kc] === byColor + 'K') return true;
+          }
+        }
+
+        const orthoDirs = [[-1,0],[1,0],[0,-1],[0,1]];
+        for (const [dr, dc] of orthoDirs) {
+          let nr = r + dr, nc = c + dc;
+          while (this.inBounds(nr, nc)) {
+            const p = this.board[nr][nc];
+            if (p) {
+              if (p === byColor + 'R' || p === byColor + 'Q') return true;
+              break;
+            }
+            nr += dr; nc += dc;
+          }
+        }
+
+        const diagDirs = [[-1,-1],[-1,1],[1,-1],[1,1]];
+        for (const [dr, dc] of diagDirs) {
+          let nr = r + dr, nc = c + dc;
+          while (this.inBounds(nr, nc)) {
+            const p = this.board[nr][nc];
+            if (p) {
+              if (p === byColor + 'B' || p === byColor + 'Q') return true;
+              break;
+            }
+            nr += dr; nc += dc;
+          }
+        }
+        return false;
+      }
+
+      isInCheck(color) {
+        const king = this.findKing(color);
+        if (!king) return false;
+        const enemy = color === 'w' ? 'b' : 'w';
+        return this.isSquareAttacked(king.r, king.c, enemy);
+      }
+
+      generatePseudoMoves(color) {
+        const moves = [];
+        const enemy = color === 'w' ? 'b' : 'w';
+
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const piece = this.board[r][c];
+            if (!piece || piece[0] !== color) continue;
+            const type = piece[1];
+
+            if (type === 'P') {
+              const dir = color === 'w' ? -1 : 1;
+              const startRow = color === 'w' ? 6 : 1;
+              const promoRow = color === 'w' ? 0 : 7;
+
+              if (this.inBounds(r + dir, c) && !this.board[r + dir][c]) {
+                if (r + dir === promoRow) {
+                  for (const promo of ['Q','R','B','N']) {
+                    moves.push({ from: {r,c}, to: {r: r+dir, c}, piece, promotion: promo });
+                  }
+                } else {
+                  moves.push({ from: {r,c}, to: {r: r+dir, c}, piece });
+                  if (r === startRow && !this.board[r + 2 * dir][c]) {
+                    moves.push({ from: {r,c}, to: {r: r + 2 * dir, c}, piece, isDoublePawn: true });
+                  }
+                }
+              }
+
+              for (const dc of [-1, 1]) {
+                const tr = r + dir, tc = c + dc;
+                if (!this.inBounds(tr, tc)) continue;
+                const target = this.board[tr][tc];
+                if (target && target[0] === enemy) {
+                  if (tr === promoRow) {
+                    for (const promo of ['Q','R','B','N']) {
+                      moves.push({ from: {r,c}, to: {r: tr, c: tc}, piece, captured: target, promotion: promo });
+                    }
+                  } else {
+                    moves.push({ from: {r,c}, to: {r: tr, c: tc}, piece, captured: target });
+                  }
+                } else if (this.enPassant && this.enPassant.r === tr && this.enPassant.c === tc) {
+                  moves.push({ from: {r,c}, to: {r: tr, c: tc}, piece, captured: enemy + 'P', isEnPassant: true });
+                }
+              }
+            } else if (type === 'N') {
+              const offsets = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+              for (const [dr, dc] of offsets) {
+                const tr = r + dr, tc = c + dc;
+                if (!this.inBounds(tr, tc)) continue;
+                const target = this.board[tr][tc];
+                if (!target || target[0] === enemy) {
+                  moves.push({ from: {r,c}, to: {r: tr, c: tc}, piece, captured: target || null });
+                }
+              }
+            } else if (type === 'B' || type === 'R' || type === 'Q') {
+              const dirs = [];
+              if (type === 'R' || type === 'Q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+              if (type === 'B' || type === 'Q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+              for (const [dr, dc] of dirs) {
+                let tr = r + dr, tc = c + dc;
+                while (this.inBounds(tr, tc)) {
+                  const target = this.board[tr][tc];
+                  if (!target) {
+                    moves.push({ from: {r,c}, to: {r: tr, c: tc}, piece });
+                  } else {
+                    if (target[0] === enemy) {
+                      moves.push({ from: {r,c}, to: {r: tr, c: tc}, piece, captured: target });
+                    }
+                    break;
+                  }
+                  tr += dr; tc += dc;
+                }
+              }
+            } else if (type === 'K') {
+              for (let dr = -1; dr <= 1; dr++) {
+                for (let dc = -1; dc <= 1; dc++) {
+                  if (dr === 0 && dc === 0) continue;
+                  const tr = r + dr, tc = c + dc;
+                  if (!this.inBounds(tr, tc)) continue;
+                  const target = this.board[tr][tc];
+                  if (!target || target[0] === enemy) {
+                    moves.push({ from: {r,c}, to: {r: tr, c: tc}, piece, captured: target || null });
+                  }
+                }
+              }
+
+              const homeRow = color === 'w' ? 7 : 0;
+              if (r === homeRow && c === 4 && !this.isSquareAttacked(homeRow, 4, enemy)) {
+                if (this.castling[color + 'K'] &&
+                    !this.board[homeRow][5] && !this.board[homeRow][6] &&
+                    this.board[homeRow][7] === color + 'R' &&
+                    !this.isSquareAttacked(homeRow, 5, enemy) &&
+                    !this.isSquareAttacked(homeRow, 6, enemy)) {
+                  moves.push({ from: {r: homeRow, c: 4}, to: {r: homeRow, c: 6}, piece, isCastle: 'K' });
+                }
+                if (this.castling[color + 'Q'] &&
+                    !this.board[homeRow][3] && !this.board[homeRow][2] && !this.board[homeRow][1] &&
+                    this.board[homeRow][0] === color + 'R' &&
+                    !this.isSquareAttacked(homeRow, 3, enemy) &&
+                    !this.isSquareAttacked(homeRow, 2, enemy)) {
+                  moves.push({ from: {r: homeRow, c: 4}, to: {r: homeRow, c: 2}, piece, isCastle: 'Q' });
+                }
+              }
+            }
+          }
+        }
+        return moves;
+      }
+
+      generateLegalMoves(color = this.turn) {
+        const pseudo = this.generatePseudoMoves(color);
+        const legal = [];
+        const snapshot = this.cloneState();
+
+        for (const m of pseudo) {
+          this.applyMoveRaw(m);
+          if (!this.isInCheck(color)) {
+            legal.push(m);
+          }
+          this.restoreState(snapshot);
+        }
+        return legal;
+      }
+
+      applyMoveRaw(move) {
+        const { from, to, piece, promotion, isEnPassant, isCastle, isDoublePawn } = move;
+        const color = piece[0];
+        const type = piece[1];
+
+        this.board[from.r][from.c] = null;
+
+        if (isEnPassant) {
+          const capRow = color === 'w' ? to.r + 1 : to.r - 1;
+          this.board[capRow][to.c] = null;
+        }
+
+        if (isCastle === 'K') {
+          this.board[from.r][5] = color + 'R';
+          this.board[from.r][7] = null;
+        } else if (isCastle === 'Q') {
+          this.board[from.r][3] = color + 'R';
+          this.board[from.r][0] = null;
+        }
+
+        this.board[to.r][to.c] = promotion ? (color + promotion) : piece;
+
+        if (type === 'K') {
+          this.castling[color + 'K'] = false;
+          this.castling[color + 'Q'] = false;
+        }
+        if (from.r === 7 && from.c === 0) this.castling.wQ = false;
+        if (from.r === 7 && from.c === 7) this.castling.wK = false;
+        if (from.r === 0 && from.c === 0) this.castling.bQ = false;
+        if (from.r === 0 && from.c === 7) this.castling.bK = false;
+        if (to.r === 7 && to.c === 0) this.castling.wQ = false;
+        if (to.r === 7 && to.c === 7) this.castling.wK = false;
+        if (to.r === 0 && to.c === 0) this.castling.bQ = false;
+        if (to.r === 0 && to.c === 7) this.castling.bK = false;
+
+        if (isDoublePawn) {
+          this.enPassant = { r: (from.r + to.r) / 2, c: from.c };
+        } else {
+          this.enPassant = null;
+        }
+
+        if (type === 'P' || move.captured) {
+          this.halfmoveClock = 0;
+        } else {
+          this.halfmoveClock++;
+        }
+
+        if (color === 'b') this.fullmoveNumber++;
+        this.turn = color === 'w' ? 'b' : 'w';
+      }
+
+      computeSAN(move) {
+        if (move.isCastle === 'K') return 'O-O';
+        if (move.isCastle === 'Q') return 'O-O-O';
+
+        const color = move.piece[0];
+        const type = move.piece[1];
+        const toCoord = this.squareToCoord(move.to.r, move.to.c);
+        let san = '';
+
+        if (type === 'P') {
+          if (move.captured) {
+            san += String.fromCharCode(97 + move.from.c) + 'x';
+          }
+          san += toCoord;
+          if (move.promotion) san += '=' + move.promotion;
+        } else {
+          san += type;
+          const peers = this.generateLegalMoves(color).filter(m =>
+            m.piece === move.piece &&
+            m.to.r === move.to.r &&
+            m.to.c === move.to.c &&
+            (m.from.r !== move.from.r || m.from.c !== move.from.c)
+          );
+          if (peers.length > 0) {
+            const sameFile = peers.some(p => p.from.c === move.from.c);
+            const sameRank = peers.some(p => p.from.r === move.from.r);
+            if (!sameFile) san += String.fromCharCode(97 + move.from.c);
+            else if (!sameRank) san += (8 - move.from.r);
+            else san += this.squareToCoord(move.from.r, move.from.c);
+          }
+          if (move.captured) san += 'x';
+          san += toCoord;
+        }
+
+        const snap = this.cloneState();
+        this.applyMoveRaw(move);
+        const opp = this.turn;
+        const inCheck = this.isInCheck(opp);
+        const oppMoves = this.generateLegalMoves(opp);
+        this.restoreState(snap);
+
+        if (inCheck && oppMoves.length === 0) san += '#';
+        else if (inCheck) san += '+';
+        return san;
+      }
+
+      makeMove(move) {
+        const san = this.computeSAN(move);
+        this.applyMoveRaw(move);
+        this.recordPosition();
+        const inCheck = this.isInCheck(this.turn);
+        return { ...move, san, inCheck };
+      }
+
+      isInsufficientMaterial() {
+        const pieces = [];
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            if (this.board[r][c]) pieces.push(this.board[r][c]);
+          }
+        }
+        if (pieces.length === 2) return true;
+        if (pieces.length === 3) {
+          return pieces.some(p => p[1] === 'N' || p[1] === 'B');
+        }
+        return false;
+      }
+
+      getGameStatus() {
+        const legal = this.generateLegalMoves(this.turn);
+        const inCheck = this.isInCheck(this.turn);
+
+        if (legal.length === 0) {
+          if (inCheck) {
+            return {
+              over: true,
+              winner: this.turn === 'w' ? 'b' : 'w',
+              reason: 'Checkmate'
+            };
+          }
+          return { over: true, winner: 'draw', reason: 'Stalemate' };
+        }
+
+        if (this.halfmoveClock >= 100) {
+          return { over: true, winner: 'draw', reason: '50-Move Rule' };
+        }
+
+        const key = this.getPositionKey();
+        if ((this.positionCounts[key] || 0) >= 3) {
+          return { over: true, winner: 'draw', reason: 'Threefold Repetition' };
+        }
+
+        if (this.isInsufficientMaterial()) {
+          return { over: true, winner: 'draw', reason: 'Insufficient Material' };
+        }
+
+        return { over: false };
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 4. CHESS ENGINE EVALUATION & MINIMAX SEARCH (USED BY AI & COACHES)
+     * ============================================================================
+     */
+    const PST = {
+      P: [
+        [ 0,  0,  0,  0,  0,  0,  0,  0],
+        [50, 50, 50, 50, 50, 50, 50, 50],
+        [10, 10, 20, 30, 30, 20, 10, 10],
+        [ 5,  5, 10, 27, 27, 10,  5,  5],
+        [ 0,  0,  0, 25, 25,  0,  0,  0],
+        [ 5, -5,-10,  0,  0,-10, -5,  5],
+        [ 5, 10, 10,-22,-22, 10, 10,  5],
+        [ 0,  0,  0,  0,  0,  0,  0,  0]
+      ],
+      N: [
+        [-50,-40,-30,-30,-30,-30,-40,-50],
+        [-40,-20,  0,  0,  0,  0,-20,-40],
+        [-30,  0, 12, 16, 16, 12,  0,-30],
+        [-30,  5, 16, 22, 22, 16,  5,-30],
+        [-30,  0, 16, 22, 22, 16,  0,-30],
+        [-30,  5, 12, 16, 16, 12,  5,-30],
+        [-40,-20,  0,  5,  5,  0,-20,-40],
+        [-50,-40,-30,-30,-30,-30,-40,-50]
+      ],
+      B: [
+        [-20,-10,-10,-10,-10,-10,-10,-20],
+        [-10,  0,  0,  0,  0,  0,  0,-10],
+        [-10,  0,  8, 12, 12,  8,  0,-10],
+        [-10,  6,  6, 12, 12,  6,  6,-10],
+        [-10,  0, 12, 12, 12, 12,  0,-10],
+        [-10, 10, 10, 10, 10, 10, 10,-10],
+        [-10,  6,  0,  0,  0,  0,  6,-10],
+        [-20,-10,-10,-10,-10,-10,-10,-20]
+      ],
+      R: [
+        [ 0,  0,  0,  0,  0,  0,  0,  0],
+        [ 6, 12, 12, 12, 12, 12, 12,  6],
+        [-5,  0,  0,  0,  0,  0,  0, -5],
+        [-5,  0,  0,  0,  0,  0,  0, -5],
+        [-5,  0,  0,  0,  0,  0,  0, -5],
+        [-5,  0,  0,  0,  0,  0,  0, -5],
+        [-5,  0,  0,  0,  0,  0,  0, -5],
+        [ 0,  0,  0,  6,  6,  0,  0,  0]
+      ],
+      Q: [
+        [-20,-10,-10, -5, -5,-10,-10,-20],
+        [-10,  0,  0,  0,  0,  0,  0,-10],
+        [-10,  0,  6,  6,  6,  6,  0,-10],
+        [ -5,  0,  6,  6,  6,  6,  0, -5],
+        [  0,  0,  6,  6,  6,  6,  0, -5],
+        [-10,  6,  6,  6,  6,  6,  0,-10],
+        [-10,  0,  6,  0,  0,  0,  0,-10],
+        [-20,-10,-10, -5, -5,-10,-10,-20]
+      ],
+      K: [
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-30,-40,-40,-50,-50,-40,-40,-30],
+        [-20,-30,-30,-40,-40,-30,-30,-20],
+        [-10,-20,-20,-20,-20,-20,-20,-10],
+        [ 20, 20,  0,  0,  0,  0, 20, 20],
+        [ 20, 32, 12,  0,  0, 12, 32, 20]
+      ]
+    };
+
+    function evaluateBoard(engine) {
+      let score = 0;
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = engine.board[r][c];
+          if (!p) continue;
+          const color = p[0];
+          const type = p[1];
+          const val = PIECE_VALUES[type];
+          const pstRow = color === 'w' ? r : (7 - r);
+          const posBonus = PST[type] ? PST[type][pstRow][c] : 0;
+          if (color === 'w') score += (val + posBonus);
+          else score -= (val + posBonus);
+        }
+      }
+      return score;
+    }
+
+    function orderMoves(moves) {
+      return moves.sort((a, b) => {
+        let sa = 0, sb = 0;
+        if (a.captured) sa += 10 * PIECE_VALUES[a.captured[1]] - PIECE_VALUES[a.piece[1]];
+        if (b.captured) sb += 10 * PIECE_VALUES[b.captured[1]] - PIECE_VALUES[b.piece[1]];
+        if (a.promotion) sa += 800;
+        if (b.promotion) sb += 800;
+        if (a.isCastle) sa += 60;
+        if (b.isCastle) sb += 60;
+        return sb - sa;
+      });
+    }
+
+    function minimax(engine, depth, alpha, beta, maximizingWhite) {
+      const legal = engine.generateLegalMoves(engine.turn);
+      if (legal.length === 0) {
+        if (engine.isInCheck(engine.turn)) {
+          return maximizingWhite ? (-99000 - depth * 100) : (99000 + depth * 100);
+        }
+        return 0;
+      }
+      if (depth === 0) {
+        return evaluateBoard(engine);
+      }
+
+      const ordered = orderMoves(legal);
+      const snap = engine.cloneState();
+
+      if (maximizingWhite) {
+        let maxEval = -Infinity;
+        for (const m of ordered) {
+          engine.applyMoveRaw(m);
+          const ev = minimax(engine, depth - 1, alpha, beta, false);
+          engine.restoreState(snap);
+          if (ev > maxEval) maxEval = ev;
+          if (ev > alpha) alpha = ev;
+          if (beta <= alpha) break;
+        }
+        return maxEval;
+      } else {
+        let minEval = Infinity;
+        for (const m of ordered) {
+          engine.applyMoveRaw(m);
+          const ev = minimax(engine, depth - 1, alpha, beta, true);
+          engine.restoreState(snap);
+          if (ev < minEval) minEval = ev;
+          if (ev < beta) beta = ev;
+          if (beta <= alpha) break;
+        }
+        return minEval;
+      }
+    }
+
+    function findBestMoves(engine, depth = 2, topN = 3) {
+      const color = engine.turn;
+      const maximizing = (color === 'w');
+      const legal = orderMoves(engine.generateLegalMoves(color));
+      if (legal.length === 0) return [];
+
+      const snap = engine.cloneState();
+      const scored = [];
+
+      for (const m of legal) {
+        const san = engine.computeSAN(m);
+        engine.applyMoveRaw(m);
+        const evalScore = minimax(engine, depth - 1, -Infinity, Infinity, !maximizing);
+        engine.restoreState(snap);
+        scored.push({ move: m, san, evalScore });
+      }
+
+      scored.sort((a, b) => maximizing ? (b.evalScore - a.evalScore) : (a.evalScore - b.evalScore));
+      return scored.slice(0, topN);
+    }
+
+    function chooseAIMoveForElo(engine, targetElo) {
+      let depth = 2;
+      let randomnessCp = 0;
+
+      if (targetElo <= 700) { depth = 1; randomnessCp = 260; }
+      else if (targetElo <= 900) { depth = 1; randomnessCp = 160; }
+      else if (targetElo <= 1100) { depth = 2; randomnessCp = 95; }
+      else if (targetElo <= 1300) { depth = 2; randomnessCp = 45; }
+      else if (targetElo <= 1600) { depth = 2; randomnessCp = 18; }
+      else if (targetElo <= 1900) { depth = 3; randomnessCp = 8; }
+      else { depth = 3; randomnessCp = 0; }
+
+      const candidates = findBestMoves(engine, depth, 6);
+      if (candidates.length === 0) return null;
+
+      if (randomnessCp === 0 || candidates.length === 1) {
+        return candidates[0].move;
+      }
+
+      const isWhite = engine.turn === 'w';
+      const noisy = candidates.map(c => {
+        const noise = (Math.random() - 0.5) * 2 * randomnessCp;
+        return { move: c.move, noisyScore: c.evalScore + noise };
+      });
+      noisy.sort((a, b) => isWhite ? (b.noisyScore - a.noisyScore) : (a.noisyScore - b.noisyScore));
+      return noisy[0].move;
+    }
+
+    /**
+     * ============================================================================
+     * 5. OPENING DETECTOR & DUAL AI COACHES ("BOB" & "BOB1")
+     * ============================================================================
+     */
+    const OPENING_BOOK = [
+      { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5'], name: 'Ruy Lopez' },
+      { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'], name: 'Italian Game' },
+      { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'd4'], name: 'Scotch Game' },
+      { moves: ['e4', 'c5'], name: 'Sicilian Defense' },
+      { moves: ['e4', 'e6'], name: 'French Defense' },
+      { moves: ['e4', 'c6'], name: 'Caro-Kann Defense' },
+      { moves: ['e4', 'd5'], name: 'Scandinavian Defense' },
+      { moves: ['d4', 'd5', 'c4'], name: "Queen's Gambit" },
+      { moves: ['d4', 'Nf6', 'c4', 'g6'], name: "King's Indian Defense" },
+      { moves: ['d4', 'Nf6', 'Bf4'], name: 'London System' },
+      { moves: ['c4'], name: 'English Opening' },
+      { moves: ['Nf3'], name: 'Réti Opening' },
+      { moves: ['e4', 'e5'], name: "King's Pawn Game" },
+      { moves: ['d4', 'd5'], name: "Queen's Pawn Game" }
+    ];
+
+    function detectOpening(sanHistory) {
+      for (const entry of OPENING_BOOK) {
+        if (sanHistory.length >= entry.moves.length) {
+          let match = true;
+          for (let i = 0; i < entry.moves.length; i++) {
+            if (sanHistory[i] !== entry.moves[i]) { match = false; break; }
+          }
+          if (match) return entry.name;
+        }
+      }
+      return null;
+    }
+
+    function formatEval(cp) {
+      if (Math.abs(cp) > 90000) return cp > 0 ? '+M' : '-M';
+      const pawns = (cp / 100).toFixed(1);
+      return cp > 0 ? `+${pawns}` : `${pawns}`;
+    }
+
+    function classifyMoveQuality(prevCp, newCp, moverColor, bestSan, playedSan, isBook) {
+      if (isBook) {
+        return { label: 'Book', symbol: '📖', colorClass: 'text-sky-400', cpLoss: 0 };
+      }
+      const prevForMover = moverColor === 'w' ? prevCp : -prevCp;
+      const newForMover  = moverColor === 'w' ? newCp  : -newCp;
+      const cpLoss = Math.max(0, prevForMover - newForMover);
+
+      if (playedSan === bestSan && cpLoss <= 10 && newForMover - prevForMover >= 60) {
+        return { label: 'Brilliant', symbol: '!!', colorClass: 'text-cyan-300', cpLoss };
+      }
+      if (cpLoss <= 22) {
+        return { label: 'Best', symbol: '!', colorClass: 'text-emerald-400', cpLoss };
+      }
+      if (cpLoss <= 55) {
+        return { label: 'Good', symbol: '✓', colorClass: 'text-teal-300', cpLoss };
+      }
+      if (cpLoss <= 115) {
+        return { label: 'Inaccuracy', symbol: '?!', colorClass: 'text-amber-400', cpLoss };
+      }
+      if (cpLoss <= 240) {
+        return { label: 'Mistake', symbol: '?', colorClass: 'text-orange-400', cpLoss };
+      }
+      return { label: 'Blunder', symbol: '??', colorClass: 'text-rose-500', cpLoss };
+    }
+
+    function generateCoachFeedback(moveObj, quality, evalAfterCp, topLines, openingName, isHumanMove) {
+      const san = moveObj.san;
+      const evalStr = formatEval(evalAfterCp);
+      const bestLineSan = topLines && topLines[0] ? topLines[0].san : san;
+      const altLineSan = topLines && topLines[1] ? topLines[1].san : null;
+
+      let bobMsg = '';
+      if (openingName && quality.label === 'Book') {
+        bobMsg = `Solid theory! We're playing the **${openingName}** (${san}). Keep developing minor pieces toward the center and prepare to castle.`;
+      } else if (moveObj.isCastle) {
+        bobMsg = `Great decision castling (${san})! Your King is tucked safely away and your Rook is ready to join the battle.`;
+      } else if (moveObj.promotion) {
+        bobMsg = `Promotion on the board (${san})! That new piece completely transforms the endgame.`;
+      } else if (san.endsWith('#')) {
+        bobMsg = `Checkmate with **${san}**! What a clinical finish!`;
+      } else if (quality.label === 'Blunder' || quality.label === 'Mistake') {
+        bobMsg = isHumanMove
+          ? `Careful with **${san}** — that leaves an opening for counterplay. Next time, take a breath and look at **${bestLineSan}** first!`
+          : `Aha! Opponent slipped with **${san}**. Look closely at the board to punish this mistake!`;
+      } else if (quality.label === 'Inaccuracy') {
+        bobMsg = isHumanMove
+          ? `**${san}** is playable, though **${bestLineSan}** would have kept even tighter control over the key squares.`
+          : `Opponent played **${san}**, giving you a chance to seize the initiative.`;
+      } else if (moveObj.captured) {
+        bobMsg = `Clean capture with **${san}**! Always double-check whether trading down favors your structure.`;
+      } else {
+        const encouragingTips = [
+          `Nice, purposeful move with **${san}**! Every piece needs an active job.`,
+          `Good coordination on **${san}** — you're steadily building pressure.`,
+          `Solid positional play (**${san}**). Keep an eye on pawn breaks and king safety.`
+        ];
+        bobMsg = encouragingTips[Math.floor(Math.random() * encouragingTips.length)];
+      }
+
+      const deltaStr = quality.cpLoss > 0 ? `-${(quality.cpLoss / 100).toFixed(2)} eval` : '0.00 loss';
+      let bob1Msg = `[${quality.symbol} ${quality.label}] **${san}** | Eval: **${evalStr}** (${deltaStr}).`;
+      if (quality.cpLoss > 45 && bestLineSan !== san) {
+        bob1Msg += ` Engine preferred **${bestLineSan}**${altLineSan ? ` (alt: ${altLineSan})` : ''}.`;
+      } else if (topLines && topLines.length > 1) {
+        bob1Msg += ` Top continuation: **${topLines[0].san}**.`;
+      }
+
+      return { bobMsg, bob1Msg };
+    }
+
+    /**
+     * ============================================================================
+     * 6. ELO RATING SYSTEM & LOCALSTORAGE PERSISTENCE
+     * ============================================================================
+     */
+    const STORAGE_KEY = 'gm_arena_elo_profile_v1';
+
+    function loadProfile() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (typeof parsed.elo === 'number') return parsed;
+        }
+      } catch (e) {}
+      return { elo: 1200, wins: 0, losses: 0, draws: 0, history: [1200] };
+    }
+
+    function saveProfile(profile) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+      } catch (e) {}
+    }
+
+    function calculateEloDelta(playerElo, opponentElo, score) {
+      const K = 32;
+      const expected = 1 / (1 + Math.pow(10, (opponentElo - playerElo) / 400));
+      return Math.round(K * (score - expected));
+    }
+
+    function drawEloSparkline(history) {
+      const canvas = document.getElementById('eloMiniChart');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      if (!history || history.length < 2) {
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(4, h / 2);
+        ctx.lineTo(w - 4, h / 2);
+        ctx.stroke();
+        return;
+      }
+
+      const min = Math.min(...history) - 10;
+      const max = Math.max(...history) + 10;
+      const span = Math.max(1, max - min);
+
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      history.forEach((val, idx) => {
+        const x = 4 + (idx / (history.length - 1)) * (w - 8);
+        const y = h - 4 - ((val - min) / span) * (h - 8);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    /**
+     * ============================================================================
+     * 7. HYBRID REAL-TIME MULTIPLAYER TRANSPORT
+     *    - PeerJS WebSocket Signaling + WebRTC DataChannel (Cross-Computer)
+     *    - BroadcastChannel + localStorage Storage Event Bridge (Same-PC Tabs)
+     *    - Optional Custom WebSocket Relay Server (ws:// / wss://)
+     * ============================================================================
+     */
+    class MultiplayerTransport {
+      constructor(onMessage, onStatusChange) {
+        this.onMessage = onMessage;
+        this.onStatusChange = onStatusChange;
+        this.roomCode = null;
+        this.isHost = false;
+        this.peer = null;
+        this.conn = null;
+        this.ws = null;
+        this.bc = null;
+        this.connected = false;
+        this.clientId = Math.random().toString(36).slice(2, 10);
+        this.seenMsgIds = new Set();
+
+        window.addEventListener('storage', (ev) => {
+          if (!this.roomCode) return;
+          if (ev.key === `gm_room_bus_${this.roomCode}` && ev.newValue) {
+            try {
+              const packet = JSON.parse(ev.newValue);
+              this.handleIncoming(packet, 'storage');
+            } catch (e) {}
+          }
+        });
+      }
+
+      generateCode() {
+        const num = Math.floor(100 + Math.random() * 900);
+        return `CHESS-${num}`;
+      }
+
+      normalizeCode(code) {
+        return String(code || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      }
+
+      peerIdForCode(code) {
+        return `gmarena-v2-${code.replace(/[^A-Z0-9]/g, '')}`;
+      }
+
+      cleanup() {
+        this.connected = false;
+        this.seenMsgIds.clear();
+        if (this.conn) { try { this.conn.close(); } catch (e) {} this.conn = null; }
+        if (this.peer) { try { this.peer.destroy(); } catch (e) {} this.peer = null; }
+        if (this.ws) { try { this.ws.close(); } catch (e) {} this.ws = null; }
+        if (this.bc) { try { this.bc.close(); } catch (e) {} this.bc = null; }
+      }
+
+      setupLocalBus(roomCode) {
+        if ('BroadcastChannel' in window) {
+          this.bc = new BroadcastChannel(`gm_arena_room_${roomCode}`);
+          this.bc.onmessage = (ev) => this.handleIncoming(ev.data, 'bc');
+        }
+      }
+
+      hostRoom(customWsUrl = '') {
+        this.cleanup();
+        this.isHost = true;
+        this.roomCode = this.generateCode();
+
+        this.setupLocalBus(this.roomCode);
+
+        if (customWsUrl && (customWsUrl.startsWith('ws://') || customWsUrl.startsWith('wss://'))) {
+          this.connectCustomWebSocket(customWsUrl, this.roomCode, true);
+        }
+
+        if (window.Peer) {
+          this.onStatusChange('WS Connecting...', 'amber');
+          const hostPeerId = this.peerIdForCode(this.roomCode);
+          this.peer = new Peer(hostPeerId, {
+            debug: 0,
+            config: {
+              iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:global.stun.twilio.com:3478' }
+              ]
+            }
+          });
+
+          this.peer.on('open', () => {
+            if (!this.connected) {
+              this.onStatusChange('Room Ready • Waiting', 'emerald');
+            }
+          });
+
+          this.peer.on('connection', (dataConn) => {
+            this.conn = dataConn;
+            this.setupPeerConn(dataConn);
+          });
+
+          this.peer.on('error', () => {
+            if (!this.connected) {
+              this.onStatusChange('Local/Tab Room Ready', 'amber');
+            }
+          });
+        } else {
+          this.onStatusChange('Room Ready • Waiting', 'emerald');
+        }
+
+        return this.roomCode;
+      }
+
+      joinRoom(rawCode, customWsUrl = '') {
+        this.cleanup();
+        this.isHost = false;
+        this.roomCode = this.normalizeCode(rawCode);
+        if (!this.roomCode) return false;
+
+        this.onStatusChange('Joining Room...', 'amber');
+        this.setupLocalBus(this.roomCode);
+
+        if (customWsUrl && (customWsUrl.startsWith('ws://') || customWsUrl.startsWith('wss://'))) {
+          this.connectCustomWebSocket(customWsUrl, this.roomCode, false);
+        }
+
+        if (window.Peer) {
+          this.peer = new Peer({
+            debug: 0,
+            config: {
+              iceServers: [
+                { urls: 'stun:stun.l.google.com:19302' },
+                { urls: 'stun:global.stun.twilio.com:3478' }
+              ]
+            }
+          });
+
+          this.peer.on('open', () => {
+            const hostPeerId = this.peerIdForCode(this.roomCode);
+            const dataConn = this.peer.connect(hostPeerId, { reliable: true });
+            this.conn = dataConn;
+            this.setupPeerConn(dataConn);
+          });
+
+          this.peer.on('error', () => {
+            if (!this.connected) {
+              this.onStatusChange('Checking Local/WS Bridge...', 'amber');
+            }
+          });
+        }
+
+        return true;
+      }
+
+      connectCustomWebSocket(url, roomCode, isHost) {
+        try {
+          this.ws = new WebSocket(url);
+          this.ws.onopen = () => {
+            this.ws.send(JSON.stringify({ type: isHost ? 'HOST_ROOM' : 'JOIN_ROOM', roomCode }));
+            this.onStatusChange('Custom WS Connected', 'emerald');
+          };
+          this.ws.onmessage = (ev) => {
+            try {
+              const data = JSON.parse(ev.data);
+              this.handleIncoming(data, 'ws');
+            } catch (e) {}
+          };
+          this.ws.onclose = () => {
+            if (this.connected) this.onStatusChange('WS Disconnected', 'rose');
+          };
+        } catch (e) {}
+      }
+
+      setupPeerConn(dataConn) {
+        dataConn.on('open', () => {
+          this.connected = true;
+          this.onStatusChange('Connected • Room Live', 'emerald');
+          if (!this.isHost && this._pendingJoinPayload) {
+            this.send(this._pendingJoinPayload);
+          }
+        });
+        dataConn.on('data', (data) => {
+          this.handleIncoming(data, 'peer');
+        });
+        dataConn.on('close', () => {
+          this.connected = false;
+          this.onStatusChange('Opponent Disconnected', 'rose');
+          this.onMessage({ type: 'PEER_DISCONNECTED' });
+        });
+      }
+
+      handleIncoming(packet, source) {
+        if (!packet || typeof packet !== 'object') return;
+        if (packet._senderId === this.clientId) return;
+        if (packet._msgId) {
+          if (this.seenMsgIds.has(packet._msgId)) return;
+          this.seenMsgIds.add(packet._msgId);
+          if (this.seenMsgIds.size > 200) {
+            const first = this.seenMsgIds.values().next().value;
+            this.seenMsgIds.delete(first);
+          }
+        }
+
+        if (!this.connected && (packet.type === 'HELLO_JOIN' || packet.type === 'START_MATCH')) {
+          this.connected = true;
+          this.onStatusChange('Connected • Room Live', 'emerald');
+        }
+        this.onMessage(packet);
+      }
+
+      send(payload) {
+        if (payload.type === 'HELLO_JOIN') {
+          this._pendingJoinPayload = payload;
+        }
+        const packet = {
+          ...payload,
+          roomCode: this.roomCode,
+          _senderId: this.clientId,
+          _msgId: `${this.clientId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        };
+
+        if (this.conn && this.conn.open) {
+          try { this.conn.send(packet); } catch (e) {}
+        }
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          try { this.ws.send(JSON.stringify(packet)); } catch (e) {}
+        }
+        if (this.bc) {
+          try { this.bc.postMessage(packet); } catch (e) {}
+        }
+        if (this.roomCode) {
+          try {
+            localStorage.setItem(`gm_room_bus_${this.roomCode}`, JSON.stringify(packet));
+          } catch (e) {}
+        }
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 8. APPLICATION CONTROLLER & INTERACTIVE UI
+     * ============================================================================
+     */
+    const App = (() => {
+      const engine = new ChessEngine();
+      let profile = loadProfile();
+
+      // Match Modes: 'ai' | 'local' | 'online'
+      let gameMode = 'ai';
+      let playerColor = 'w';
+      let botElo = 1200;
+      let isRated = true;
+      let boardFlipped = false;
+      let boardThemeIndex = 0;
+      const BOARD_THEMES = ['theme-emerald', 'theme-walnut', 'theme-slate'];
+
+      // Pass & Play Local Settings
+      let localP1Name = 'Player 1';
+      let localP2Name = 'Player 2';
+      let localP1Elo = 1200;
+      let localP2Elo = 1200;
+      let localAutoFlip = true;
+      let localTrackElo = true;
+
+      // Online Multiplayer Settings & State
+      let onlineMyName = 'Grandmaster';
+      let onlineOpponentName = 'Opponent';
+      let onlineOpponentElo = 1200;
+      let onlineCoachesAllowed = true;
+      let coachesVisible = true;
+      let activeRoomCode = null;
+      let timeControlSec = 0;
+      let whiteTimeLeft = 0;
+      let blackTimeLeft = 0;
+      let clockInterval = null;
+      let pendingRemoteDrawOffer = false;
+
+      // Game State & History
+      let selectedSquare = null;
+      let legalMovesForSelected = [];
+      let moveHistory = [];
+      let stateSnapshots = [];
+      let viewMoveIndex = 0;
+      let hintSquares = null;
+      let gameOver = false;
+      let aiThinking = false;
+      let coachFilter = 'both';
+      let lastEvalCp = 0;
+
+      // DOM References
+      const chessboardEl = document.getElementById('chessboard');
+      const boardContainerEl = document.getElementById('boardContainer');
+      const coachFeedEl = document.getElementById('coachFeed');
+      const moveHistoryListEl = document.getElementById('moveHistoryList');
+
+      // Real-time Multiplayer Transport Instance
+      const transport = new MultiplayerTransport(
+        (msg) => handleNetworkMessage(msg),
+        (statusText, color) => updateNetworkStatusUI(statusText, color)
+      );
+
+      function init() {
+        bindEvents();
+        updateProfileUI();
+        startNewMatch('w', 1200, true);
+      }
+
+      function showToast(text) {
+        const toast = document.getElementById('toastBanner');
+        toast.textContent = text;
+        toast.classList.remove('hidden');
+        clearTimeout(toast._timer);
+        toast._timer = setTimeout(() => toast.classList.add('hidden'), 2800);
+      }
+
+      function updateProfileUI(lastDelta = null) {
+        document.getElementById('headerEloValue').textContent = profile.elo;
+        document.getElementById('statElo').textContent = profile.elo;
+        document.getElementById('statWins').textContent = profile.wins;
+        document.getElementById('statLosses').textContent = profile.losses;
+        document.getElementById('statDraws').textContent = profile.draws;
+        document.getElementById('modalMyEloSpan').textContent = profile.elo;
+
+        if (gameMode !== 'local') {
+          document.getElementById('bottomEloBadge').textContent = profile.elo;
+        }
+
+        const deltaEl = document.getElementById('headerEloDelta');
+        if (lastDelta !== null) {
+          if (lastDelta >= 0) {
+            deltaEl.textContent = `+${lastDelta}`;
+            deltaEl.className = 'font-mono-code text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400';
+          } else {
+            deltaEl.textContent = `${lastDelta}`;
+            deltaEl.className = 'font-mono-code text-[11px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400';
+          }
+        }
+        drawEloSparkline(profile.history);
+      }
+
+      function getBotTitle(elo) {
+        if (elo <= 700) return 'Rookie Bot';
+        if (elo <= 900) return 'Casual Bot';
+        if (elo <= 1100) return 'Improver Bot';
+        if (elo <= 1300) return 'Club Player';
+        if (elo <= 1500) return 'Tournament Bot';
+        if (elo <= 1700) return 'Expert Bot';
+        if (elo <= 1900) return 'Candidate Master';
+        if (elo <= 2100) return 'FIDE Master AI';
+        return 'Grandmaster AI';
+      }
+
+      function updateNetworkStatusUI(text, color = 'emerald') {
+        const lobbyBadge = document.getElementById('wsLobbyStatusBadge');
+        if (lobbyBadge) {
+          lobbyBadge.textContent = text;
+          lobbyBadge.className = `font-mono-code text-[10px] px-2 py-0.5 rounded-full border ${
+            color === 'emerald' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' :
+            color === 'rose' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' :
+            'bg-amber-500/20 text-amber-300 border-amber-500/40'
+          }`;
+        }
+        if (gameMode === 'online') {
+          document.getElementById('modeStatusText').textContent = text;
+          const dot = document.getElementById('modeStatusDot');
+          dot.className = `w-2 h-2 rounded-full ${
+            color === 'emerald' ? 'bg-emerald-400' : color === 'rose' ? 'bg-rose-400' : 'bg-amber-400 animate-ping'
+          }`;
+        }
+      }
+
+      function stopClock() {
+        if (clockInterval) {
+          clearInterval(clockInterval);
+          clockInterval = null;
+        }
+      }
+
+      function formatClock(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const mins = Math.floor(s / 60);
+        const rem = s % 60;
+        return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+      }
+
+      function updateClocksUI() {
+        const topClockEl = document.getElementById('topClock');
+        const bottomClockEl = document.getElementById('bottomClock');
+        if (timeControlSec <= 0) {
+          topClockEl.classList.add('hidden');
+          bottomClockEl.classList.add('hidden');
+          return;
+        }
+        topClockEl.classList.remove('hidden');
+        bottomClockEl.classList.remove('hidden');
+
+        const topIsWhite = boardFlipped;
+        const topSec = topIsWhite ? whiteTimeLeft : blackTimeLeft;
+        const bottomSec = topIsWhite ? blackTimeLeft : whiteTimeLeft;
+
+        topClockEl.textContent = formatClock(topSec);
+        bottomClockEl.textContent = formatClock(bottomSec);
+
+        const activeColor = engine.turn;
+        const topActive = (topIsWhite && activeColor === 'w') || (!topIsWhite && activeColor === 'b');
+        topClockEl.className = `font-mono-code text-xs sm:text-sm font-bold px-2.5 py-1 rounded-lg border ${
+          topActive && !gameOver ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-slate-800 border-slate-700 text-slate-300'
+        }`;
+        bottomClockEl.className = `font-mono-code text-xs sm:text-sm font-bold px-2.5 py-1 rounded-lg border ${
+          !topActive && !gameOver ? 'bg-amber-500/20 border-amber-400 text-amber-300' : 'bg-slate-800 border-slate-700 text-slate-300'
+        }`;
+      }
+
+      function startClockTimer() {
+        stopClock();
+        if (timeControlSec <= 0) return;
+        updateClocksUI();
+        clockInterval = setInterval(() => {
+          if (gameOver) { stopClock(); return; }
+          if (engine.turn === 'w') {
+            whiteTimeLeft--;
+            if (whiteTimeLeft <= 0) {
+              whiteTimeLeft = 0;
+              updateClocksUI();
+              handleGameOver({ over: true, winner: 'b', reason: 'Black wins on time' });
+              return;
+            }
+          } else {
+            blackTimeLeft--;
+            if (blackTimeLeft <= 0) {
+              blackTimeLeft = 0;
+              updateClocksUI();
+              handleGameOver({ over: true, winner: 'w', reason: 'White wins on time' });
+              return;
+            }
+          }
+          updateClocksUI();
+        }, 1000);
+      }
+
+      function resetCoreBoardState() {
+        stopClock();
+        engine.reset();
+        selectedSquare = null;
+        legalMovesForSelected = [];
+        moveHistory = [];
+        stateSnapshots = [engine.cloneState()];
+        viewMoveIndex = 0;
+        hintSquares = null;
+        gameOver = false;
+        aiThinking = false;
+        lastEvalCp = 0;
+        pendingRemoteDrawOffer = false;
+
+        document.getElementById('gameOverOverlay').classList.add('hidden');
+        document.getElementById('gameOverOverlay').classList.remove('flex');
+        document.getElementById('promotionModal').classList.add('hidden');
+        document.getElementById('promotionModal').classList.remove('flex');
+        document.getElementById('openingNameBadge').textContent = 'Starting Position';
+        document.getElementById('rematchBtn').classList.add('hidden');
+      }
+
+      function startNewMatch(chosenSide, opponentElo, rated) {
+        transport.cleanup();
+        gameMode = 'ai';
+        activeRoomCode = null;
+        timeControlSec = 0;
+        onlineCoachesAllowed = true;
+
+        if (chosenSide === 'random') {
+          playerColor = Math.random() < 0.5 ? 'w' : 'b';
+        } else {
+          playerColor = chosenSide;
+        }
+        botElo = opponentElo;
+        isRated = rated;
+        boardFlipped = (playerColor === 'b');
+
+        resetCoreBoardState();
+        updateClocksUI();
+
+        document.getElementById('modeStatusText').textContent = 'Vs AI';
+        document.getElementById('modeStatusDot').className = 'w-2 h-2 rounded-full bg-emerald-400';
+        document.getElementById('roomCodeHeaderBadge').classList.add('hidden');
+        document.getElementById('roomChatForm').classList.add('hidden');
+
+        const aiSideLabel = playerColor === 'w' ? 'Black' : 'White';
+        const youSideLabel = playerColor === 'w' ? 'White' : 'Black';
+        document.getElementById('topAvatar').textContent = 'AI';
+        document.getElementById('topName').textContent = `${getBotTitle(botElo)} (${aiSideLabel})`;
+        document.getElementById('topEloBadge').textContent = botElo;
+        document.getElementById('bottomAvatar').textContent = 'YOU';
+        document.getElementById('bottomName').textContent = `You (${youSideLabel})`;
+        document.getElementById('bottomEloBadge').textContent = profile.elo;
+
+        coachFeedEl.innerHTML = '';
+        addCoachMessage('bob', `Welcome to the board! You're playing **${youSideLabel}** against a **${botElo} ELO** opponent. Focus on controlling the center and developing your knights and bishops early!`);
+        addCoachMessage('bob1', `Match initialized (${isRated ? 'Rated' : 'Unrated'} | Opponent: ${botElo} ELO). Engine evaluation ready at **0.0**. Click **"Bob1 Line"** anytime for top tactical continuations.`);
+
+        updateEvalBar(0);
+        renderBoard();
+        renderMoveHistory();
+        updateCapturedPieces();
+
+        if (playerColor === 'b') {
+          triggerAIMove();
+        }
+      }
+
+      function startLocalPassAndPlay(p1Name, p2Name, autoFlip, trackElo) {
+        transport.cleanup();
+        gameMode = 'local';
+        activeRoomCode = null;
+        timeControlSec = 0;
+        onlineCoachesAllowed = true;
+        playerColor = 'w';
+        boardFlipped = false;
+
+        localP1Name = p1Name || 'Player 1';
+        localP2Name = p2Name || 'Player 2';
+        localAutoFlip = autoFlip;
+        localTrackElo = trackElo;
+        isRated = trackElo;
+
+        resetCoreBoardState();
+        updateClocksUI();
+
+        document.getElementById('modeStatusText').textContent = 'Pass & Play (1 PC)';
+        document.getElementById('modeStatusDot').className = 'w-2 h-2 rounded-full bg-amber-400';
+        document.getElementById('roomCodeHeaderBadge').classList.add('hidden');
+        document.getElementById('roomChatForm').classList.add('hidden');
+
+        refreshLocalPlayerStrips();
+
+        coachFeedEl.innerHTML = '';
+        addCoachMessage('bob', `**Pass & Play** started on one computer! **${localP1Name} (White)** moves first, followed by **${localP2Name} (Black)**. ${localAutoFlip ? 'Auto-flip is enabled!' : ''}`);
+        addCoachMessage('bob1', `Local 2-Player mode active. Both players can consult **Bob** and **Bob1** between turns.`);
+
+        updateEvalBar(0);
+        renderBoard();
+        renderMoveHistory();
+        updateCapturedPieces();
+      }
+
+      function refreshLocalPlayerStrips() {
+        const topIsWhite = boardFlipped;
+        document.getElementById('topAvatar').textContent = topIsWhite ? 'P1' : 'P2';
+        document.getElementById('topName').textContent = topIsWhite ? `${localP1Name} (White)` : `${localP2Name} (Black)`;
+        document.getElementById('topEloBadge').textContent = topIsWhite ? localP1Elo : localP2Elo;
+
+        document.getElementById('bottomAvatar').textContent = topIsWhite ? 'P2' : 'P1';
+        document.getElementById('bottomName').textContent = topIsWhite ? `${localP2Name} (Black)` : `${localP1Name} (White)`;
+        document.getElementById('bottomEloBadge').textContent = topIsWhite ? localP2Elo : localP1Elo;
+      }
+
+      function startOnlineRoomMatch({ side, roomCode, myName, oppName, oppElo, timeSec, allowCoaches }) {
+        gameMode = 'online';
+        activeRoomCode = roomCode;
+        playerColor = side;
+        boardFlipped = (playerColor === 'b');
+        onlineMyName = myName;
+        onlineOpponentName = oppName;
+        onlineOpponentElo = oppElo;
+        botElo = oppElo;
+        isRated = true;
+        timeControlSec = timeSec;
+        whiteTimeLeft = timeSec;
+        blackTimeLeft = timeSec;
+        onlineCoachesAllowed = allowCoaches;
+
+        resetCoreBoardState();
+
+        const codeBadge = document.getElementById('roomCodeHeaderBadge');
+        codeBadge.textContent = `Room: ${roomCode}`;
+        codeBadge.classList.remove('hidden');
+        document.getElementById('roomChatForm').classList.remove('hidden');
+        document.getElementById('rematchBtn').classList.remove('hidden');
+
+        const oppSideLabel = playerColor === 'w' ? 'Black' : 'White';
+        const mySideLabel = playerColor === 'w' ? 'White' : 'Black';
+
+        document.getElementById('topAvatar').textContent = 'OPP';
+        document.getElementById('topName').textContent = `${onlineOpponentName} (${oppSideLabel})`;
+        document.getElementById('topEloBadge').textContent = onlineOpponentElo;
+
+        document.getElementById('bottomAvatar').textContent = 'YOU';
+        document.getElementById('bottomName').textContent = `${onlineMyName} (${mySideLabel})`;
+        document.getElementById('bottomEloBadge').textContent = profile.elo;
+
+        coachFeedEl.innerHTML = '';
+        if (onlineCoachesAllowed) {
+          addCoachMessage('bob', `Connected to **Room ${roomCode}**! You are playing **${mySideLabel}** against **${onlineOpponentName} (${onlineOpponentElo} ELO)**. Good luck!`);
+          addCoachMessage('bob1', `Real-time room sync active. ELO stakes calculated for **${profile.elo}** vs **${onlineOpponentElo}**.`);
+        } else {
+          addSystemRoomMessage(`Competitive Room **${roomCode}** live! AI Coaches disabled by room settings. Use the chat box below to talk with **${onlineOpponentName}**.`);
+        }
+
+        updateEvalBar(0);
+        renderBoard();
+        renderMoveHistory();
+        updateCapturedPieces();
+        startClockTimer();
+      }
+
+      function addSystemRoomMessage(markdownText) {
+        const div = document.createElement('div');
+        div.className = 'rounded-xl p-2.5 text-xs leading-relaxed border bg-indigo-950/40 border-indigo-500/30 text-indigo-200 animate-pop';
+        div.innerHTML = markdownText.replace(/\*\*(.*?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
+        coachFeedEl.appendChild(div);
+        coachFeedEl.scrollTop = coachFeedEl.scrollHeight;
+      }
+
+      function handleNetworkMessage(msg) {
+        if (!msg || !msg.type) return;
+
+        if (msg.type === 'HELLO_JOIN' && transport.isHost) {
+          const guestName = msg.name || 'Challenger';
+          const guestElo = msg.elo || 1200;
+          const timeSec = parseInt(document.getElementById('onlineTimeControlSelect').value, 10) || 0;
+          const allowCoaches = document.getElementById('onlineAllowCoachesCheckbox').checked;
+          const hostName = document.getElementById('onlinePlayerNameInput').value.trim() || 'Host';
+
+          transport.send({
+            type: 'START_MATCH',
+            roomCode: activeRoomCode,
+            hostName,
+            hostElo: profile.elo,
+            guestName,
+            guestElo,
+            timeSec,
+            allowCoaches
+          });
+
+          document.getElementById('newGameModal').classList.add('hidden');
+          document.getElementById('newGameModal').classList.remove('flex');
+          startOnlineRoomMatch({
+            side: 'w',
+            roomCode: activeRoomCode,
+            myName: hostName,
+            oppName: guestName,
+            oppElo: guestElo,
+            timeSec,
+            allowCoaches
+          });
+          showToast(`${guestName} joined Room ${activeRoomCode}!`);
+        } else if (msg.type === 'START_MATCH' && !transport.isHost) {
+          const myName = document.getElementById('onlinePlayerNameInput').value.trim() || 'Challenger';
+          document.getElementById('newGameModal').classList.add('hidden');
+          document.getElementById('newGameModal').classList.remove('flex');
+          startOnlineRoomMatch({
+            side: 'b',
+            roomCode: msg.roomCode || activeRoomCode,
+            myName,
+            oppName: msg.hostName || 'Host',
+            oppElo: msg.hostElo || 1200,
+            timeSec: msg.timeSec || 0,
+            allowCoaches: msg.allowCoaches !== false
+          });
+          showToast(`Connected to Room ${msg.roomCode}!`);
+        } else if (msg.type === 'MOVE' && gameMode === 'online') {
+          if (engine.turn !== playerColor && !gameOver) {
+            const legal = engine.generateLegalMoves(engine.turn);
+            const matched = legal.find(m =>
+              m.from.r === msg.move.from.r &&
+              m.from.c === msg.move.from.c &&
+              m.to.r === msg.move.to.r &&
+              m.to.c === msg.move.to.c &&
+              (m.promotion || null) === (msg.move.promotion || null)
+            );
+            if (matched) {
+              if (typeof msg.whiteTimeLeft === 'number') whiteTimeLeft = msg.whiteTimeLeft;
+              if (typeof msg.blackTimeLeft === 'number') blackTimeLeft = msg.blackTimeLeft;
+              executeMove(matched, false, true);
+            }
+          }
+        } else if (msg.type === 'CHAT' && gameMode === 'online') {
+          addSystemRoomMessage(`💬 **${msg.sender}:** ${msg.text}`);
+        } else if (msg.type === 'RESIGN' && gameMode === 'online' && !gameOver) {
+          handleGameOver({ over: true, winner: playerColor, reason: `${onlineOpponentName} resigned` }, true);
+        } else if (msg.type === 'DRAW_OFFER' && gameMode === 'online' && !gameOver) {
+          addSystemRoomMessage(`🤝 **${onlineOpponentName}** offered a draw! Click **"Draw"** below the board to accept.`);
+          showToast(`${onlineOpponentName} offered a draw!`);
+          pendingRemoteDrawOffer = true;
+        } else if (msg.type === 'DRAW_ACCEPT' && gameMode === 'online' && !gameOver) {
+          handleGameOver({ over: true, winner: 'draw', reason: 'Draw agreed by both players' }, true);
+        } else if (msg.type === 'REMATCH' && gameMode === 'online') {
+          const nextSide = playerColor === 'w' ? 'b' : 'w';
+          startOnlineRoomMatch({
+            side: nextSide,
+            roomCode: activeRoomCode,
+            myName: onlineMyName,
+            oppName: onlineOpponentName,
+            oppElo: onlineOpponentElo,
+            timeSec: timeControlSec,
+            allowCoaches: onlineCoachesAllowed
+          });
+          showToast('Rematch started with swapped colors!');
+        } else if (msg.type === 'PEER_DISCONNECTED' && gameMode === 'online' && !gameOver) {
+          addSystemRoomMessage(`⚠️ **${onlineOpponentName}** disconnected from the room.`);
+          showToast('Opponent disconnected');
+        }
+      }
+
+      function addCoachMessage(coach, markdownText) {
+        if (gameMode === 'online' && !onlineCoachesAllowed) return;
+        const div = document.createElement('div');
+        div.dataset.coach = coach;
+        div.className = `coach-msg rounded-xl p-2.5 text-xs leading-relaxed border animate-pop ${
+          coach === 'bob'
+            ? 'bg-emerald-950/35 border-emerald-500/25 text-slate-200'
+            : 'bg-cyan-950/35 border-cyan-500/25 text-slate-200'
+        }`;
+
+        if (!coachesVisible || (coachFilter !== 'both' && coachFilter !== coach)) {
+          div.classList.add('hidden');
+        }
+
+        const formatted = markdownText.replace(/\*\*(.*?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
+        const header = coach === 'bob'
+          ? '<div class="flex items-center gap-1.5 font-bold text-emerald-400 text-[11px] mb-1"><span>🧑‍🏫 Coach Bob</span></div>'
+          : '<div class="flex items-center gap-1.5 font-bold text-cyan-400 text-[11px] mb-1"><span>🤖 Coach Bob1</span></div>';
+
+        div.innerHTML = `${header}<div>${formatted}</div>`;
+        coachFeedEl.appendChild(div);
+        coachFeedEl.scrollTop = coachFeedEl.scrollHeight;
+      }
+
+      function applyCoachFilter() {
+        document.querySelectorAll('.coach-msg').forEach(el => {
+          if (coachesVisible && (coachFilter === 'both' || el.dataset.coach === coachFilter)) {
+            el.classList.remove('hidden');
+          } else {
+            el.classList.add('hidden');
+          }
+        });
+      }
+
+      function renderHintArrow() {
+        const overlay = document.getElementById('boardArrowOverlay');
+        if (!overlay) return;
+        if (!hintSquares) {
+          overlay.innerHTML = '';
+          return;
+        }
+        const getCenter = (sq) => {
+          const visR = boardFlipped ? (7 - sq.r) : sq.r;
+          const visC = boardFlipped ? (7 - sq.c) : sq.c;
+          return { x: visC * 100 + 50, y: visR * 100 + 50 };
+        };
+        const p1 = getCenter(hintSquares.from);
+        const p2 = getCenter(hintSquares.to);
+        overlay.innerHTML = `
+          <defs>
+            <marker id="bobArrowHead" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto">
+              <polygon points="0 0, 6 3, 0 6" fill="#10b981" />
+            </marker>
+          </defs>
+          <line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}"
+                stroke="#10b981" stroke-width="16" stroke-linecap="round" opacity="0.82"
+                marker-end="url(#bobArrowHead)" />
+        `;
+      }
+
+      function updateEvalBar(cp) {
+        lastEvalCp = cp;
+        const clamped = Math.max(-900, Math.min(900, cp));
+        const whitePct = 50 + (clamped / 900) * 46;
+        const topIsWhite = boardFlipped;
+
+        if (!topIsWhite) {
+          document.getElementById('evalBlackFill').style.height = `${100 - whitePct}%`;
+          document.getElementById('evalWhiteFill').style.height = `${whitePct}%`;
+          document.getElementById('evalBlackFill').className = 'bg-slate-800 transition-all duration-300 w-full';
+          document.getElementById('evalWhiteFill').className = 'bg-slate-100 transition-all duration-300 w-full';
+        } else {
+          document.getElementById('evalBlackFill').style.height = `${whitePct}%`;
+          document.getElementById('evalWhiteFill').style.height = `${100 - whitePct}%`;
+          document.getElementById('evalBlackFill').className = 'bg-slate-100 transition-all duration-300 w-full';
+          document.getElementById('evalWhiteFill').className = 'bg-slate-800 transition-all duration-300 w-full';
+        }
+        document.getElementById('evalScoreText').textContent = formatEval(cp);
+      }
+
+      function renderBoard() {
+        const viewState = stateSnapshots[viewMoveIndex] || engine.cloneState();
+        const isLivePosition = (viewMoveIndex === moveHistory.length);
+        const lastMoveRecord = viewMoveIndex > 0 ? moveHistory[viewMoveIndex - 1].move : null;
+
+        let kingInCheckPos = null;
+        const tempEngine = new ChessEngine();
+        tempEngine.restoreState(viewState);
+        if (tempEngine.isInCheck(tempEngine.turn)) {
+          kingInCheckPos = tempEngine.findKing(tempEngine.turn);
+        }
+
+        chessboardEl.innerHTML = '';
+
+        for (let visR = 0; visR < 8; visR++) {
+          for (let visC = 0; visC < 8; visC++) {
+            const r = boardFlipped ? (7 - visR) : visR;
+            const c = boardFlipped ? (7 - visC) : visC;
+            const isLight = (r + c) % 2 === 0;
+
+            const sq = document.createElement('div');
+            sq.className = `relative flex items-center justify-center ${isLight ? 'sq-light' : 'sq-dark'}`;
+            sq.dataset.r = r;
+            sq.dataset.c = c;
+
+            if (lastMoveRecord && ((lastMoveRecord.from.r === r && lastMoveRecord.from.c === c) ||
+                (lastMoveRecord.to.r === r && lastMoveRecord.to.c === c))) {
+              sq.classList.add('sq-last-move');
+            }
+
+            if (isLivePosition && selectedSquare && selectedSquare.r === r && selectedSquare.c === c) {
+              sq.classList.add('sq-selected');
+            }
+
+            if (kingInCheckPos && kingInCheckPos.r === r && kingInCheckPos.c === c) {
+              sq.classList.add('sq-check');
+            }
+
+            if (isLivePosition && hintSquares && ((hintSquares.from.r === r && hintSquares.from.c === c) ||
+                (hintSquares.to.r === r && hintSquares.to.c === c))) {
+              sq.classList.add('sq-hint');
+            }
+
+            if (visC === 0) {
+              const rankLbl = document.createElement('span');
+              rankLbl.className = `absolute top-0.5 left-1 text-[10px] font-bold pointer-events-none ${isLight ? 'text-slate-700/80' : 'text-slate-100/80'}`;
+              rankLbl.textContent = 8 - r;
+              sq.appendChild(rankLbl);
+            }
+            if (visR === 7) {
+              const fileLbl = document.createElement('span');
+              fileLbl.className = `absolute bottom-0.5 right-1 text-[10px] font-bold pointer-events-none ${isLight ? 'text-slate-700/80' : 'text-slate-100/80'}`;
+              fileLbl.textContent = String.fromCharCode(97 + c);
+              sq.appendChild(fileLbl);
+            }
+
+            const piece = viewState.board[r][c];
+            if (piece) {
+              const pieceWrapper = document.createElement('div');
+              pieceWrapper.className = 'chess-piece flex items-center justify-center';
+              pieceWrapper.innerHTML = PIECE_SVGS[piece];
+
+              const canMovePiece = gameMode === 'local'
+                ? (piece[0] === engine.turn)
+                : (piece[0] === playerColor && engine.turn === playerColor);
+
+              if (canMovePiece && !gameOver && !aiThinking && isLivePosition) {
+                pieceWrapper.draggable = true;
+                pieceWrapper.addEventListener('dragstart', (e) => {
+                  selectSquare(r, c);
+                  e.dataTransfer.setData('text/plain', `${r},${c}`);
+                });
+              }
+              sq.appendChild(pieceWrapper);
+            }
+
+            if (isLivePosition) {
+              const targetMove = legalMovesForSelected.find(m => m.to.r === r && m.to.c === c);
+              if (targetMove) {
+                const indicator = document.createElement('div');
+                indicator.className = targetMove.captured ? 'legal-capture-ring' : 'legal-dot';
+                sq.appendChild(indicator);
+              }
+            }
+
+            sq.addEventListener('click', () => handleSquareClick(r, c));
+            sq.addEventListener('dragover', (e) => e.preventDefault());
+            sq.addEventListener('drop', (e) => {
+              e.preventDefault();
+              handleSquareClick(r, c);
+            });
+
+            chessboardEl.appendChild(sq);
+          }
+        }
+        renderHintArrow();
+      }
+
+      function selectSquare(r, c) {
+        if (gameOver || aiThinking || viewMoveIndex !== moveHistory.length) return;
+        const piece = engine.board[r][c];
+        const activeSide = gameMode === 'local' ? engine.turn : playerColor;
+
+        if (piece && piece[0] === activeSide && engine.turn === activeSide) {
+          selectedSquare = { r, c };
+          legalMovesForSelected = engine.generateLegalMoves(activeSide).filter(m => m.from.r === r && m.from.c === c);
+        } else {
+          selectedSquare = null;
+          legalMovesForSelected = [];
+        }
+        renderBoard();
+      }
+
+      function handleSquareClick(r, c) {
+        if (gameOver || aiThinking) return;
+        if (viewMoveIndex !== moveHistory.length) {
+          jumpToMove(moveHistory.length);
+          return;
+        }
+        if (gameMode !== 'local' && engine.turn !== playerColor) return;
+
+        const matchingMoves = legalMovesForSelected.filter(m => m.to.r === r && m.to.c === c);
+        if (matchingMoves.length > 0) {
+          if (matchingMoves.length > 1 && matchingMoves[0].promotion) {
+            openPromotionModal(matchingMoves);
+          } else {
+            executeMove(matchingMoves[0], true);
+          }
+          return;
+        }
+
+        selectSquare(r, c);
+      }
+
+      function openPromotionModal(promoMoves) {
+        const promoColor = promoMoves[0].piece[0];
+        const container = document.getElementById('promotionChoices');
+        container.innerHTML = '';
+        ['Q','R','B','N'].forEach(type => {
+          const move = promoMoves.find(m => m.promotion === type);
+          const btn = document.createElement('button');
+          btn.className = 'w-14 h-14 rounded-xl bg-slate-800 hover:bg-emerald-600/30 border border-slate-600 hover:border-emerald-400 p-1.5 transition cursor-pointer';
+          btn.innerHTML = PIECE_SVGS[promoColor + type];
+          btn.onclick = () => {
+            document.getElementById('promotionModal').classList.add('hidden');
+            document.getElementById('promotionModal').classList.remove('flex');
+            executeMove(move, true);
+          };
+          container.appendChild(btn);
+        });
+        document.getElementById('promotionModal').classList.remove('hidden');
+        document.getElementById('promotionModal').classList.add('flex');
+      }
+
+      function executeMove(move, isLocalActor, fromRemote = false) {
+        const moverColor = engine.turn;
+        const evalBefore = lastEvalCp;
+
+        const topLines = findBestMoves(engine, 2, 2);
+        const bestSanBefore = topLines[0] ? topLines[0].san : engine.computeSAN(move);
+
+        const executed = engine.makeMove(move);
+        const evalAfter = evaluateBoard(engine);
+
+        const sanList = [...moveHistory.map(h => h.san), executed.san];
+        const detectedOpening = detectOpening(sanList);
+        const isBook = Boolean(detectedOpening && sanList.length <= 8);
+
+        if (detectedOpening) {
+          document.getElementById('openingNameBadge').textContent = detectedOpening;
+        }
+
+        const quality = classifyMoveQuality(evalBefore, evalAfter, moverColor, bestSanBefore, executed.san, isBook);
+
+        moveHistory.push({
+          move: executed,
+          san: executed.san,
+          evalAfter,
+          quality
+        });
+        stateSnapshots.push(engine.cloneState());
+        viewMoveIndex = moveHistory.length;
+        selectedSquare = null;
+        legalMovesForSelected = [];
+        hintSquares = null;
+
+        if (gameMode === 'online' && !fromRemote) {
+          transport.send({
+            type: 'MOVE',
+            move: {
+              from: executed.from,
+              to: executed.to,
+              promotion: executed.promotion || null
+            },
+            whiteTimeLeft,
+            blackTimeLeft
+          });
+        }
+
+        if (gameMode === 'local' && localAutoFlip) {
+          boardFlipped = (engine.turn === 'b');
+          refreshLocalPlayerStrips();
+        }
+
+        if (executed.inCheck) SoundFX.check();
+        else if (executed.isCastle) SoundFX.castle();
+        else if (executed.captured) SoundFX.capture();
+        else SoundFX.move();
+
+        updateEvalBar(evalAfter);
+        renderBoard();
+        renderMoveHistory();
+        updateCapturedPieces();
+        updateClocksUI();
+
+        const feedback = generateCoachFeedback(executed, quality, evalAfter, topLines, detectedOpening, isLocalActor && gameMode !== 'local');
+        addCoachMessage('bob', feedback.bobMsg);
+        addCoachMessage('bob1', feedback.bob1Msg);
+        document.getElementById('lastMoveBadgeSummary').textContent = `Last: ${executed.san} (${quality.label} ${quality.symbol})`;
+
+        const status = engine.getGameStatus();
+        if (status.over) {
+          handleGameOver(status);
+          return;
+        }
+
+        if (gameMode === 'ai' && engine.turn !== playerColor) {
+          triggerAIMove();
+        }
+      }
+
+      function triggerAIMove() {
+        aiThinking = true;
+        setTimeout(() => {
+          if (gameOver) { aiThinking = false; return; }
+          const aiMove = chooseAIMoveForElo(engine, botElo);
+          aiThinking = false;
+          if (aiMove) {
+            executeMove(aiMove, false);
+          }
+        }, 320);
+      }
+
+      function updateCapturedPieces() {
+        const startCounts = { P: 8, N: 2, B: 2, R: 2, Q: 1 };
+        const currentCounts = { w: { P:0,N:0,B:0,R:0,Q:0 }, b: { P:0,N:0,B:0,R:0,Q:0 } };
+
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const p = engine.board[r][c];
+            if (p && p[1] !== 'K') {
+              currentCounts[p[0]][p[1]]++;
+            }
+          }
+        }
+
+        const topColor = boardFlipped ? 'w' : 'b';
+        const bottomColor = boardFlipped ? 'b' : 'w';
+
+        const renderStrip = (collectorColor) => {
+          const victimColor = collectorColor === 'w' ? 'b' : 'w';
+          let html = '';
+          let matPoints = 0;
+          ['Q','R','B','N','P'].forEach(type => {
+            const capturedNum = Math.max(0, startCounts[type] - currentCounts[victimColor][type]);
+            matPoints += capturedNum * (PIECE_VALUES[type] / 100);
+            for (let i = 0; i < capturedNum; i++) {
+              html += `<span class="inline-block w-3.5 h-3.5">${PIECE_SVGS[victimColor + type]}</span>`;
+            }
+          });
+          return { html, matPoints };
+        };
+
+        const topData = renderStrip(topColor);
+        const bottomData = renderStrip(bottomColor);
+
+        document.getElementById('topCaptured').innerHTML = topData.html;
+        document.getElementById('bottomCaptured').innerHTML = bottomData.html;
+
+        const diff = Math.round(bottomData.matPoints - topData.matPoints);
+        document.getElementById('bottomMaterialAdv').textContent = diff > 0 ? `+${diff}` : '';
+        document.getElementById('topMaterialAdv').textContent = diff < 0 ? `+${Math.abs(diff)}` : '';
+      }
+
+      function renderMoveHistory() {
+        if (moveHistory.length === 0) {
+          moveHistoryListEl.innerHTML = '<div class="text-slate-500 italic text-center py-6">No moves played yet.</div>';
+          return;
+        }
+        let html = '';
+        for (let i = 0; i < moveHistory.length; i += 2) {
+          const moveNum = Math.floor(i / 2) + 1;
+          const wRec = moveHistory[i];
+          const bRec = moveHistory[i + 1];
+
+          const wActive = (viewMoveIndex === i + 1) ? 'bg-emerald-500/25 text-white font-bold' : 'hover:bg-slate-800 text-slate-200';
+          const bActive = (bRec && viewMoveIndex === i + 2) ? 'bg-emerald-500/25 text-white font-bold' : 'hover:bg-slate-800 text-slate-200';
+
+          html += `
+            <div class="grid grid-cols-12 items-center py-0.5 px-1 rounded">
+              <span class="col-span-2 text-slate-500">${moveNum}.</span>
+              <button data-jump="${i + 1}" class="col-span-5 text-left px-2 py-0.5 rounded flex items-center justify-between cursor-pointer ${wActive}">
+                <span>${wRec.san}</span>
+                <span class="text-[10px] ${wRec.quality.colorClass}">${wRec.quality.symbol}</span>
+              </button>
+              ${bRec ? `
+              <button data-jump="${i + 2}" class="col-span-5 text-left px-2 py-0.5 rounded flex items-center justify-between cursor-pointer ${bActive}">
+                <span>${bRec.san}</span>
+                <span class="text-[10px] ${bRec.quality.colorClass}">${bRec.quality.symbol}</span>
+              </button>` : '<span class="col-span-5"></span>'}
+            </div>
+          `;
+        }
+        moveHistoryListEl.innerHTML = html;
+        moveHistoryListEl.scrollTop = moveHistoryListEl.scrollHeight;
+
+        moveHistoryListEl.querySelectorAll('button[data-jump]').forEach(btn => {
+          btn.onclick = () => jumpToMove(parseInt(btn.dataset.jump, 10));
+        });
+      }
+
+      function jumpToMove(idx) {
+        viewMoveIndex = Math.max(0, Math.min(moveHistory.length, idx));
+        selectedSquare = null;
+        legalMovesForSelected = [];
+        hintSquares = null;
+        const evalAtIdx = viewMoveIndex > 0 ? moveHistory[viewMoveIndex - 1].evalAfter : 0;
+        updateEvalBar(evalAtIdx);
+        renderBoard();
+        renderMoveHistory();
+      }
+
+      function handleGameOver(status) {
+        gameOver = true;
+        aiThinking = false;
+        stopClock();
+
+        let score = 0.5;
+        let title = 'Game Drawn';
+        let icon = '🤝';
+
+        if (gameMode === 'local') {
+          if (status.winner === 'w') {
+            score = 1;
+            title = `${localP1Name} Wins!`;
+            icon = '🏆';
+            SoundFX.win();
+          } else if (status.winner === 'b') {
+            score = 0;
+            title = `${localP2Name} Wins!`;
+            icon = '🏆';
+            SoundFX.win();
+          } else {
+            SoundFX.check();
+          }
+
+          let deltaStr = 'Unrated';
+          if (localTrackElo) {
+            const d1 = calculateEloDelta(localP1Elo, localP2Elo, score);
+            const d2 = calculateEloDelta(localP2Elo, localP1Elo, 1 - score);
+            localP1Elo = Math.max(400, localP1Elo + d1);
+            localP2Elo = Math.max(400, localP2Elo + d2);
+            refreshLocalPlayerStrips();
+            deltaStr = `P1 ${d1 >= 0 ? '+' + d1 : d1} / P2 ${d2 >= 0 ? '+' + d2 : d2}`;
+          }
+
+          document.getElementById('gameOverIcon').textContent = icon;
+          document.getElementById('gameOverTitle').textContent = title;
+          document.getElementById('gameOverReason').textContent = status.reason;
+          document.getElementById('modalNewElo').textContent = `${localP1Elo} / ${localP2Elo}`;
+          const changeBadge = document.getElementById('modalEloChange');
+          changeBadge.textContent = deltaStr;
+          changeBadge.className = 'font-mono-code text-xs font-bold px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-400';
+
+          document.getElementById('gameOverOverlay').classList.remove('hidden');
+          document.getElementById('gameOverOverlay').classList.add('flex');
+          return;
+        }
+
+        if (status.winner === playerColor) {
+          score = 1;
+          title = 'Victory!';
+          icon = '🏆';
+          SoundFX.win();
+        } else if (status.winner !== 'draw') {
+          score = 0;
+          title = 'Defeat';
+          icon = '🛡️';
+          SoundFX.lose();
+        } else {
+          SoundFX.check();
+        }
+
+        const oppRating = gameMode === 'online' ? onlineOpponentElo : botElo;
+        const delta = isRated ? calculateEloDelta(profile.elo, oppRating, score) : 0;
+        if (isRated) {
+          profile.elo = Math.max(400, profile.elo + delta);
+          if (score === 1) profile.wins++;
+          else if (score === 0) profile.losses++;
+          else profile.draws++;
+          profile.history.push(profile.elo);
+          if (profile.history.length > 30) profile.history.shift();
+          saveProfile(profile);
+          updateProfileUI(delta);
+        }
+
+        document.getElementById('gameOverIcon').textContent = icon;
+        document.getElementById('gameOverTitle').textContent = title;
+        document.getElementById('gameOverReason').textContent = status.reason;
+        document.getElementById('modalNewElo').textContent = profile.elo;
+
+        const changeBadge = document.getElementById('modalEloChange');
+        if (!isRated) {
+          changeBadge.textContent = 'Unrated';
+          changeBadge.className = 'font-mono-code text-xs font-bold px-2 py-0.5 rounded-lg bg-slate-700 text-slate-300';
+        } else if (delta >= 0) {
+          changeBadge.textContent = `+${delta}`;
+          changeBadge.className = 'font-mono-code text-sm font-bold px-2 py-0.5 rounded-lg bg-emerald-500/20 text-emerald-400';
+        } else {
+          changeBadge.textContent = `${delta}`;
+          changeBadge.className = 'font-mono-code text-sm font-bold px-2 py-0.5 rounded-lg bg-rose-500/20 text-rose-400';
+        }
+
+        document.getElementById('gameOverOverlay').classList.remove('hidden');
+        document.getElementById('gameOverOverlay').classList.add('flex');
+
+        addCoachMessage('bob', `Game over — **${status.reason}**! ${score === 1 ? 'Fantastic job converting your advantage!' : score === 0 ? 'Every loss is a great lesson. Hit "Review Board" to inspect key turning points!' : 'A hard-fought draw!'}`);
+        addCoachMessage('bob1', `Match concluded: ${status.reason}. Final ELO adjustment: **${isRated ? (delta >= 0 ? '+' + delta : delta) : '0 (Unrated)'}**.`);
+      }
+
+      function bindEvents() {
+        document.querySelectorAll('.coach-filter-btn').forEach(btn => {
+          btn.onclick = () => {
+            document.querySelectorAll('.coach-filter-btn').forEach(b => b.classList.remove('bg-slate-800', 'text-white'));
+            btn.classList.add('bg-slate-800', 'text-white');
+            coachFilter = btn.dataset.coachFilter;
+            applyCoachFilter();
+          };
+        });
+
+        document.getElementById('toggleCoachActiveBtn').onclick = () => {
+          if (gameMode === 'online' && !onlineCoachesAllowed) {
+            return showToast('Coaches are disabled in this competitive room.');
+          }
+          coachesVisible = !coachesVisible;
+          document.getElementById('toggleCoachActiveBtn').textContent = coachesVisible ? '👁️ On' : '🙈 Off';
+          applyCoachFilter();
+        };
+
+        document.getElementById('askBobHintBtn').onclick = () => {
+          if (gameMode === 'online' && !onlineCoachesAllowed) {
+            return showToast('Coaches are disabled in this competitive room.');
+          }
+          if (gameOver) return showToast('Match is over — start a new game!');
+          if (viewMoveIndex !== moveHistory.length) jumpToMove(moveHistory.length);
+          const best = findBestMoves(engine, 3, 1);
+          if (!best || !best[0]) return;
+          const top = best[0];
+          hintSquares = { from: top.move.from, to: top.move.to };
+          renderBoard();
+
+          const fromCoord = engine.squareToCoord(top.move.from.r, top.move.from.c);
+          const toCoord = engine.squareToCoord(top.move.to.r, top.move.to.c);
+          const reason = top.move.captured
+            ? `it wins material by capturing on **${toCoord}**`
+            : top.move.isCastle
+              ? `castling brings your King to safety and activates your Rook`
+              : `it improves piece activity and strengthens control over **${toCoord}**`;
+
+          addCoachMessage('bob', `💡 **Hint:** Look at **${top.san}** (${fromCoord} → ${toCoord})! I drew an arrow on the board because ${reason}.`);
+        };
+
+        document.getElementById('askBob1LineBtn').onclick = () => {
+          if (gameMode === 'online' && !onlineCoachesAllowed) {
+            return showToast('Coaches are disabled in this competitive room.');
+          }
+          if (gameOver) return showToast('Match is over!');
+          if (viewMoveIndex !== moveHistory.length) jumpToMove(moveHistory.length);
+          const lines = findBestMoves(engine, 3, 3);
+          if (!lines || lines.length === 0) return;
+
+          const formattedLines = lines.map((l, idx) =>
+            `#${idx + 1}: **${l.san}** (${formatEval(l.evalScore)})`
+          ).join(' | ');
+
+          addCoachMessage('bob1', `⚡ **Candidate Variations (Depth 3):** ${formattedLines}`);
+        };
+
+        document.getElementById('cycleThemeBtn').onclick = () => {
+          boardContainerEl.classList.remove(BOARD_THEMES[boardThemeIndex]);
+          boardThemeIndex = (boardThemeIndex + 1) % BOARD_THEMES.length;
+          boardContainerEl.classList.add(BOARD_THEMES[boardThemeIndex]);
+        };
+
+        document.getElementById('flipBoardBtn').onclick = () => {
+          boardFlipped = !boardFlipped;
+          renderBoard();
+          updateCapturedPieces();
+          updateClocksUI();
+        };
+
+        document.getElementById('takebackBtn').onclick = () => {
+          if (gameMode === 'online') {
+            return showToast('Takebacks are disabled in rated Online Rooms.');
+          }
+          if (gameOver || aiThinking || moveHistory.length === 0) {
+            return showToast('No move available to take back.');
+          }
+          const stepsBack = (gameMode === 'ai' && engine.turn === playerColor && moveHistory.length >= 2) ? 2 : 1;
+          for (let i = 0; i < stepsBack; i++) {
+            moveHistory.pop();
+            stateSnapshots.pop();
+          }
+          engine.restoreState(stateSnapshots[stateSnapshots.length - 1]);
+          viewMoveIndex = moveHistory.length;
+          selectedSquare = null;
+          legalMovesForSelected = [];
+          hintSquares = null;
+          if (gameMode === 'local' && localAutoFlip) {
+            boardFlipped = (engine.turn === 'b');
+            refreshLocalPlayerStrips();
+          }
+          const prevEval = moveHistory.length > 0 ? moveHistory[moveHistory.length - 1].evalAfter : 0;
+          updateEvalBar(prevEval);
+          renderBoard();
+          renderMoveHistory();
+          updateCapturedPieces();
+          addCoachMessage('bob', 'Takeback granted! Take your time and rethink the plan.');
+        };
+
+        document.getElementById('resignBtn').onclick = () => {
+          if (gameOver) return;
+          if (gameMode === 'online') {
+            transport.send({ type: 'RESIGN' });
+            const winner = playerColor === 'w' ? 'b' : 'w';
+            handleGameOver({ over: true, winner, reason: 'You resigned the match' });
+            return;
+          }
+          if (gameMode === 'local') {
+            const resigningSide = engine.turn;
+            const winner = resigningSide === 'w' ? 'b' : 'w';
+            const resignerName = resigningSide === 'w' ? localP1Name : localP2Name;
+            handleGameOver({ over: true, winner, reason: `${resignerName} resigned` });
+            return;
+          }
+          const winner = playerColor === 'w' ? 'b' : 'w';
+          handleGameOver({ over: true, winner, reason: 'You resigned the match' });
+        };
+
+        document.getElementById('offerDrawBtn').onclick = () => {
+          if (gameOver) return;
+          if (gameMode === 'online') {
+            if (pendingRemoteDrawOffer) {
+              pendingRemoteDrawOffer = false;
+              transport.send({ type: 'DRAW_ACCEPT' });
+              handleGameOver({ over: true, winner: 'draw', reason: 'Draw agreed by both players' });
+            } else {
+              transport.send({ type: 'DRAW_OFFER' });
+              showToast(`Draw offer sent to ${onlineOpponentName}`);
+              addSystemRoomMessage(`🤝 You sent a draw offer to **${onlineOpponentName}**.`);
+            }
+            return;
+          }
+          if (gameMode === 'local') {
+            handleGameOver({ over: true, winner: 'draw', reason: 'Draw agreed by both players' });
+            return;
+          }
+          const evalNow = evaluateBoard(engine);
+          const playerAdvantage = playerColor === 'w' ? evalNow : -evalNow;
+          if (playerAdvantage >= -40 || moveHistory.length >= 40) {
+            handleGameOver({ over: true, winner: 'draw', reason: 'Draw agreed by mutual consent' });
+          } else {
+            addCoachMessage('bob1', `Draw offer declined — opponent evaluates their advantage at **${formatEval(evalNow)}**.`);
+            showToast('Opponent declined the draw offer.');
+          }
+        };
+
+        document.getElementById('roomChatForm').onsubmit = (e) => {
+          e.preventDefault();
+          const input = document.getElementById('roomChatInput');
+          const text = input.value.trim();
+          if (!text || gameMode !== 'online') return;
+          input.value = '';
+          transport.send({ type: 'CHAT', sender: onlineMyName, text });
+          addSystemRoomMessage(`💬 **${onlineMyName} (You):** ${text}`);
+        };
+
+        document.getElementById('roomCodeHeaderBadge').onclick = () => {
+          if (!activeRoomCode) return;
+          copyTextFallback(activeRoomCode);
+          showToast(`Copied Join Code: ${activeRoomCode}`);
+        };
+
+        document.getElementById('rematchBtn').onclick = () => {
+          if (gameMode !== 'online') return;
+          transport.send({ type: 'REMATCH' });
+          const nextSide = playerColor === 'w' ? 'b' : 'w';
+          startOnlineRoomMatch({
+            side: nextSide,
+            roomCode: activeRoomCode,
+            myName: onlineMyName,
+            oppName: onlineOpponentName,
+            oppElo: onlineOpponentElo,
+            timeSec: timeControlSec,
+            allowCoaches: onlineCoachesAllowed
+          });
+          showToast('Rematch started!');
+        };
+
+        document.getElementById('navFirstBtn').onclick = () => jumpToMove(0);
+        document.getElementById('navPrevBtn').onclick = () => jumpToMove(viewMoveIndex - 1);
+        document.getElementById('navNextBtn').onclick = () => jumpToMove(viewMoveIndex + 1);
+        document.getElementById('navLastBtn').onclick = () => jumpToMove(moveHistory.length);
+
+        document.getElementById('reviewBoardBtn').onclick = () => {
+          document.getElementById('gameOverOverlay').classList.add('hidden');
+          document.getElementById('gameOverOverlay').classList.remove('flex');
+        };
+        document.getElementById('playAgainBtn').onclick = () => {
+          document.getElementById('gameOverOverlay').classList.add('hidden');
+          document.getElementById('gameOverOverlay').classList.remove('flex');
+          document.getElementById('newGameModal').classList.remove('hidden');
+          document.getElementById('newGameModal').classList.add('flex');
+        };
+
+        // New Game Modal & Mode Tabs
+        const newGameModal = document.getElementById('newGameModal');
+        let modalSide = 'w';
+
+        document.querySelectorAll('.mode-tab-btn').forEach(btn => {
+          btn.onclick = () => {
+            document.querySelectorAll('.mode-tab-btn').forEach(b => {
+              b.className = 'mode-tab-btn py-2 px-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer';
+            });
+            btn.className = 'mode-tab-btn py-2 px-2 rounded-lg text-xs font-bold bg-emerald-600 text-white transition cursor-pointer';
+            const mode = btn.dataset.gameMode;
+            document.getElementById('modePanelAi').classList.toggle('hidden', mode !== 'ai');
+            document.getElementById('modePanelLocal').classList.toggle('hidden', mode !== 'local');
+            document.getElementById('modePanelOnline').classList.toggle('hidden', mode !== 'online');
+          };
+        });
+
+        document.getElementById('openNewGameModalBtn').onclick = () => {
+          newGameModal.classList.remove('hidden');
+          newGameModal.classList.add('flex');
+        };
+        document.getElementById('closeNewGameModalBtn').onclick = () => {
+          newGameModal.classList.add('hidden');
+          newGameModal.classList.remove('flex');
+        };
+
+        document.querySelectorAll('.side-select-btn').forEach(btn => {
+          btn.onclick = () => {
+            document.querySelectorAll('.side-select-btn').forEach(b => {
+              b.className = 'side-select-btn py-2.5 rounded-xl border border-slate-700 bg-slate-800 text-slate-300 font-semibold text-xs flex flex-col items-center gap-1 cursor-pointer';
+            });
+            btn.className = 'side-select-btn py-2.5 rounded-xl border border-emerald-500 bg-emerald-500/20 text-white font-semibold text-xs flex flex-col items-center gap-1 cursor-pointer';
+            modalSide = btn.dataset.side;
+          };
+        });
+
+        const slider = document.getElementById('botEloSlider');
+        const botLbl = document.getElementById('selectedBotLabel');
+        slider.oninput = () => {
+          const v = parseInt(slider.value, 10);
+          botLbl.textContent = `${v} — ${getBotTitle(v)}`;
+        };
+
+        document.getElementById('matchMyEloBtn').onclick = () => {
+          const rounded = Math.max(600, Math.min(2200, Math.round(profile.elo / 100) * 100));
+          slider.value = rounded;
+          botLbl.textContent = `${rounded} — ${getBotTitle(rounded)}`;
+        };
+
+        document.getElementById('confirmStartGameBtn').onclick = () => {
+          const chosenElo = parseInt(slider.value, 10);
+          const rated = document.getElementById('ratedMatchCheckbox').checked;
+          newGameModal.classList.add('hidden');
+          newGameModal.classList.remove('flex');
+          startNewMatch(modalSide, chosenElo, rated);
+        };
+
+        document.getElementById('startLocalGameBtn').onclick = () => {
+          const p1 = document.getElementById('localP1NameInput').value.trim() || 'Player 1';
+          const p2 = document.getElementById('localP2NameInput').value.trim() || 'Player 2';
+          const autoFlip = document.getElementById('localAutoFlipCheckbox').checked;
+          const trackElo = document.getElementById('localTrackEloCheckbox').checked;
+          newGameModal.classList.add('hidden');
+          newGameModal.classList.remove('flex');
+          startLocalPassAndPlay(p1, p2, autoFlip, trackElo);
+        };
+
+        document.getElementById('createRoomBtn').onclick = () => {
+          const customWs = document.getElementById('customWsUrlInput').value.trim();
+          const code = transport.hostRoom(customWs);
+          activeRoomCode = code;
+          document.getElementById('generatedJoinCodeText').textContent = code;
+          document.getElementById('createdRoomCodeBox').classList.remove('hidden');
+          document.getElementById('hostWaitingText').classList.remove('hidden');
+          showToast(`Room ${code} created! Share the code with your friend.`);
+        };
+
+        document.getElementById('copyJoinCodeBtn').onclick = () => {
+          const code = document.getElementById('generatedJoinCodeText').textContent;
+          copyTextFallback(code);
+          showToast(`Copied ${code} to clipboard!`);
+        };
+
+        document.getElementById('joinRoomBtn').onclick = () => {
+          const rawCode = document.getElementById('joinCodeInput').value;
+          const cleanCode = transport.normalizeCode(rawCode);
+          if (!cleanCode) {
+            return showToast('Please enter a valid Join Code (e.g. CHESS-492).');
+          }
+          const customWs = document.getElementById('customWsUrlInput').value.trim();
+          activeRoomCode = cleanCode;
+          const myName = document.getElementById('onlinePlayerNameInput').value.trim() || 'Challenger';
+          const ok = transport.joinRoom(cleanCode, customWs);
+          if (ok) {
+            transport.send({ type: 'HELLO_JOIN', roomCode: cleanCode, name: myName, elo: profile.elo });
+            setTimeout(() => {
+              if (!transport.connected) {
+                transport.send({ type: 'HELLO_JOIN', roomCode: cleanCode, name: myName, elo: profile.elo });
+              }
+            }, 800);
+          }
+        };
+
+        document.getElementById('resetEloStatsBtn').onclick = () => {
+          profile = { elo: 1200, wins: 0, losses: 0, draws: 0, history: [1200] };
+          saveProfile(profile);
+          updateProfileUI();
+          showToast('ELO rating reset to 1200');
+        };
+      }
+
+      function copyTextFallback(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(ta);
+      }
+
+      return { init };
+    })();
+
+    window.onload = () => App.init();
+  </script>
+</body>
+</html>
